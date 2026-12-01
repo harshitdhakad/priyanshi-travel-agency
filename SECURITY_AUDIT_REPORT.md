@@ -197,8 +197,8 @@ nce` | Driver attendance | Read: Owner, Write: Staff/Director |
 | Hardcoded Credentials | ✅ Fixed | No hardcoded passwords |
 | Register Method Consistency | ✅ Fixed | Named parameters across all files |
 | Dashboard Widget Parameters | ✅ Fixed | authService and firebaseService passed correctly |
-| Android google-services.json | ⚠️ Missing | Download from Firebase Console |
-| iOS GoogleService-Info.plist | ⚠️ Missing | Download from Firebase Console |
+| Android google-services.json | ✅ Done | Added to android/app/ |
+| iOS GoogleService-Info.plist | ⚠️ Missing | Download from Firebase Console (iOS build requires macOS) |
 | App Signing Configuration | ⚠️ Pending | Configure for release build |
 
 ## 10. Build Status
