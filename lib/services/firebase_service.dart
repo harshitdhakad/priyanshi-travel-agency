@@ -68,12 +68,15 @@ class FirebaseService with ChangeNotifier {
     }
   }
 
-  Future<UserCredential?> register(
-    String email,
-    String password,
-    UserRole role,
-    Map<String, dynamic> userData,
-  ) async {
+  Future<UserCredential?> register({
+    required String email,
+    required String password,
+    required UserRole role,
+    String? name,
+    String? phone,
+    String? address,
+    String? username,
+  }) async {
     try {
       final userCredential = await _auth.createUserWithEmailAndPassword(
         email: email,
@@ -83,17 +86,20 @@ class FirebaseService with ChangeNotifier {
       if (userCredential.user != null) {
         await _firestore.collection('profiles').doc(userCredential.user!.uid).set({
           'id': userCredential.user!.uid,
+          'username': username ?? email.split('@').first,
           'email': email,
           'role': role.name,
-          'name': userData['name'] ?? '',
-          'phone': userData['phone'],
-          'address': userData['address'],
-          'licenseNumber': userData['licenseNumber'],
-          'vehicleAssigned': userData['vehicleAssigned'],
-          'salary': userData['salary'],
-          'joiningDate': FieldValue.serverTimestamp(),
+          'name': name ?? '',
+          'phone': phone,
+          'address': address,
+          'licenseNumber': null,
+          'vehicleAssigned': null,
+          'salary': null,
+          'joiningDate': DateTime.now().toIso8601String().split('T')[0],
           'createdAt': FieldValue.serverTimestamp(),
           'isActive': true,
+          // SECURITY FIX: Password is handled by Firebase Auth, DO NOT store locally
+          // Firebase automatically hashes and secures passwords
         });
       }
       return userCredential;
