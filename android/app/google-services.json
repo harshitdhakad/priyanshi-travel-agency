@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "963661950550",
+    "project_id": "priyanshi-travel-agency",
+    "storage_bucket": "priyanshi-travel-agency.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:963661950550:android:b6de60f31c48d4c4af15f7",
+        "android_client_info": {
+          "package_name": "com.priyanshitravelagency"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDFWK0PzwE5W_AcWOMwo_WFFTtJzIKG8b8"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
