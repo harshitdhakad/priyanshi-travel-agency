@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../services/auth_service.dart';
-import '../../services/supabase_service.dart';
+import '../../services/firebase_service.dart';
 import '../../services/app_theme.dart';
 import '../../services/localization_service.dart';
 import '../../widgets/credits_footer.dart';
@@ -20,11 +20,12 @@ import '../director/salary_management.dart';
 
 class DriverDashboard extends StatefulWidget {
   final AuthService authService;
-  final SupabaseService supabaseService;
+  final FirebaseService firebaseService;
+
   const DriverDashboard({
     super.key,
     required this.authService,
-    required this.supabaseService,
+    required this.firebaseService,
   });
 
   @override
@@ -36,20 +37,20 @@ class _DriverDashboardState extends State<DriverDashboard> {
   final AppLocalizations _loc = AppLocalizations();
 
   List<String> get _menuItems => [
-    _loc.t('home'),
-    _loc.t('attendance'),
-    _loc.t('salary_details'),
-    _loc.t('diesel_purchases'),
-    _loc.t('my_appointed_vehicle'),
-    _loc.t('servicing'),
-    _loc.t('offices_bookings'),
-    _loc.t('booking_trips'),
-    _loc.t('fill_logbook'),
-    _loc.t('car_routes'),
-    _loc.t('about_us'),
-    _loc.t('my_details'),
-    _loc.t('events'),
-  ];
+        _loc.t('home'),
+        _loc.t('attendance'),
+        _loc.t('salary_details'),
+        _loc.t('diesel_purchases'),
+        _loc.t('my_appointed_vehicle'),
+        _loc.t('servicing'),
+        _loc.t('offices_bookings'),
+        _loc.t('booking_trips'),
+        _loc.t('fill_logbook'),
+        _loc.t('car_routes'),
+        _loc.t('about_us'),
+        _loc.t('my_details'),
+        _loc.t('events'),
+      ];
 
   static const List<IconData> _menuIcons = [
     Icons.home_outlined,
@@ -69,10 +70,12 @@ class _DriverDashboardState extends State<DriverDashboard> {
 
   Widget _getScreen(int index) {
     final driverId = widget.authService.currentUser?.id;
+
     switch (index) {
       case 0:
         return DriverHomeScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           driverId: driverId,
           monthlySalary:
               double.tryParse(
@@ -82,52 +85,61 @@ class _DriverDashboardState extends State<DriverDashboard> {
         );
       case 1:
         return AttendanceScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           isDriverView: true,
           currentDriverId: driverId,
         );
       case 2:
         return SalaryManagementScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           isDriverView: true,
           currentDriverId: driverId,
         );
       case 3:
         return DieselPurchaseScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           driverId: driverId,
         );
       case 4:
         return AppointedVehiclesScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           isDriverView: true,
           currentDriverId: driverId,
         );
       case 5:
         return ServicingScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           isDriverView: true,
           currentDriverId: driverId,
         );
       case 6:
         return BookingOfficesScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           isDriverView: true,
           currentDriverId: driverId,
         );
       case 7:
         return DriverBookingScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           driverId: driverId,
         );
       case 8:
         return DriverLogbookScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           driverId: driverId,
         );
       case 9:
         return DriverRoutesScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           driverId: driverId,
         );
       case 10:
@@ -135,16 +147,18 @@ class _DriverDashboardState extends State<DriverDashboard> {
       case 11:
         return DriverMyDetailsScreen(
           authService: widget.authService,
-          supabaseService: widget.supabaseService,
+          firebaseService: widget.firebaseService,
         );
       case 12:
         return EventsScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           isDriverView: true,
         );
       default:
         return DriverHomeScreen(
-          supabaseService: widget.supabaseService,
+          authService: widget.authService,
+          firebaseService: widget.firebaseService,
           driverId: driverId,
           monthlySalary:
               double.tryParse(
@@ -191,7 +205,7 @@ class _DriverDashboardState extends State<DriverDashboard> {
             DrawerHeader(
               decoration: const BoxDecoration(
                 gradient: LinearGradient(
-                  colors: [AppTheme.primary, AppTheme.primaryDark],
+                  colors: [AppTheme.accentTeal, AppTheme.secondaryDeepBlue],
                 ),
               ),
               child: Column(
@@ -233,11 +247,11 @@ class _DriverDashboardState extends State<DriverDashboard> {
             ...List.generate(_menuItems.length, (index) {
               final isSelected = _selectedIndex == index;
               return Container(
-                margin: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                margin:
+                    const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
                 decoration: BoxDecoration(
-                  color: isSelected
-                      ? AppTheme.primary.withValues(alpha: 0.1)
-                      : Colors.transparent,
+                  color:
+                      isSelected ? AppTheme.primary.withValues(alpha: 0.1) : Colors.transparent,
                   borderRadius: BorderRadius.circular(10),
                 ),
                 child: ListTile(
@@ -249,7 +263,8 @@ class _DriverDashboardState extends State<DriverDashboard> {
                   title: Text(
                     _menuItems[index],
                     style: TextStyle(
-                      color: isSelected ? AppTheme.primary : Colors.grey[800],
+                      color:
+                          isSelected ? AppTheme.primary : Colors.grey[800],
                       fontWeight: isSelected
                           ? FontWeight.bold
                           : FontWeight.normal,
@@ -263,10 +278,8 @@ class _DriverDashboardState extends State<DriverDashboard> {
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(10),
                   ),
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 2,
-                  ),
+                  contentPadding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 2),
                 ),
               );
             }),

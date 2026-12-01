@@ -33,8 +33,14 @@ dependencies:
 
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
-  supabase_flutter: ^2.8.4
+  cupertino_icons: ^1.0.6
+  firebase_core: ^3.3.0
+  firebase_auth: ^5.1.0
+  cloud_firestore: ^5.2.0
+  firebase_storage: ^12.0.0
+  flutter_svg: ^2.0.10
+  google_fonts: ^6.2.1
+  provider: ^6.1.4
   fl_chart: ^0.70.2
   pdf: ^3.11.3
   share_plus: ^10.1.4
@@ -43,7 +49,7 @@ dependencies:
   intl: ^0.20.2
   shared_preferences: ^2.3.4
   flutter_dotenv: ^5.2.1
-
+  
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -66,9 +72,35 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  fonts:
+    - family: Sora
+      fonts:
+        - asset: fonts/Sora-SemiBold.ttf
+        - asset: fonts/Sora-SemiBoldItalic.ttf
+        - asset: fonts/Sora-Bold.ttf
+        - asset: fonts/Sora-BoldItalic.ttf
+        - asset: fonts/Sora-Medium.ttf
+        - asset: fonts/Sora-MediumItalic.ttf
+    - family: Manrope
+      fonts:
+        - asset: fonts/Manrope-Regular.ttf
+        - asset: fonts/Manrope-500.ttf
+        - asset: fonts/Manrope-600.ttf
+        - asset: fonts/Manrope-700.ttf
+    - family: Inter
+      fonts:
+        - asset: fonts/Inter-Regular.ttf
+        - asset: fonts/Inter-Medium.ttf
+        - asset: fonts/Inter-SemiBold.ttf
+        - asset: fonts/Inter-Bold.ttf
+
   # To add assets to your application, add an assets section, like this:
   assets:
-    - .env
+    - .env.firebase
+    - assets/
+    - assets/images/
+    - assets/icons/
+    - assets/animations/
 
   # An image asset can refer to one or more resolution-specific "variants", see
   # https://flutter.dev/to/resolution-aware-images

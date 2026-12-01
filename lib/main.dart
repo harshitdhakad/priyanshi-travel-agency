@@ -1,52 +1,54 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:flutter_dotenv/flutter_dotenv.dart';
 import 'services/auth_service.dart';
-import 'services/supabase_service.dart';
+import 'services/firebase_service.dart';
+import 'models/user_model.dart';
 import 'services/app_theme.dart';
 import 'services/localization_service.dart';
-import 'screens/login_screen.dart';
-import 'screens/setup_screen.dart';
 import 'screens/splash_screen.dart';
-import 'screens/language_selector.dart';
+import 'screens/first_time_setup_screen.dart';
+import 'screens/login_screen.dart';
 import 'screens/director/director_dashboard.dart';
 import 'screens/driver/driver_dashboard.dart';
 import 'screens/staff/staff_dashboard.dart';
-import 'models/user_model.dart';
-import 'package:intl/intl.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await dotenv.load(fileName: '.env');
-  await Supabase.initialize(
-    url: dotenv.env['SUPABASE_URL']!,
-    anonKey: dotenv.env['SUPABASE_ANON_KEY']!,
-  );
+  await dotenv.load(fileName: '.env.firebase');
+
+  // Initialize Firebase
+  final firebaseService = await FirebaseService.initialize();
+
+  // Initialize AuthService with Firebase
+  final authService = AuthService();
+  authService.setFirebaseService(firebaseService);
+
   await AppLocalizations().loadLocale();
-  runApp(const MyApp());
+  runApp(MyApp(
+    authService: authService,
+    firebaseService: firebaseService,
+  ));
 }
 
 class MyApp extends StatefulWidget {
-  const MyApp({super.key});
+  final AuthService authService;
+  final FirebaseService firebaseService;
+
+  const MyApp({
+    super.key,
+    required this.authService,
+    required this.firebaseService,
+  });
 
   @override
   State<MyApp> createState() => _MyAppState();
 }
 
 class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
-  final AuthService _authService = AuthService();
-  final SupabaseService _supabaseService = SupabaseService();
   final GlobalKey<NavigatorState> _navKey = GlobalKey<NavigatorState>();
   final AppLocalizations _loc = AppLocalizations();
 
-  bool _checkingTables = true;
-  bool _tablesExist = false;
-  bool _showSplash = true;
-  bool _splashFired = false;
-  bool _checkingLanguage = true;
-  bool _needsLanguageSelection = false;
-  bool _resumingFromBg = false;
   Timer? _reminderTimer;
 
   @override
@@ -59,228 +61,213 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
   Future<void> _initApp() async {
     try {
-      // Try to restore saved session first
-      await _authService.restoreSession();
-      final hasChosen = await _loc.hasChosenLanguage();
-      final tablesExist = await _supabaseService.checkTablesExist().timeout(
-        const Duration(seconds: 15),
-        onTimeout: () => false,
-      );
-      if (!mounted) return;
-      setState(() {
-        _checkingLanguage = false;
-        _needsLanguageSelection = !hasChosen;
-        _tablesExist = tablesExist;
-        _checkingTables = false;
-      });
+      await widget.authService.restoreSession();
     } catch (_) {
-      // If anything fails, still proceed past splash
-      if (!mounted) return;
-      setState(() {
-        _checkingLanguage = false;
-        _checkingTables = false;
-        _tablesExist = false;
-      });
+      // Continue anyway
     }
     _startReminderTimer();
   }
 
   void _onSplashComplete() {
-    if (!_splashFired && mounted) {
-      setState(() {
-        _splashFired = true;
-        _showSplash = false;
-      });
-    }
+    // Mark splash complete
   }
 
   void _startReminderTimer() {
     _reminderTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      _checkLogbookReminder();
-      _supabaseService.checkExpiredAppointments();
+      widget.firebaseService.checkExpiredAppointments();
     });
   }
 
-  Future<void> _checkLogbookReminder() async {
-    final now = DateTime.now();
-    if (now.hour == 21 && now.minute == 0) {
-      if (_authService.isLoggedIn &&
-          _authService.currentUser?.role == UserRole.driver) {
-        final driverId = _authService.currentUser?.id;
-        if (driverId == null) return;
-        try {
-          final today = DateFormat('yyyy-MM-dd').format(now);
-
-          // Check if driver is absent or on holiday today
-          final attendance = await _supabaseService.getAttendance(
-            driverId: driverId,
-          );
-          final todayAtt = attendance.where((a) => a['date'] == today).toList();
-          if (todayAtt.isNotEmpty) {
-            final status = todayAtt.first['status'];
-            if (status == 'absent' || status == 'holiday') return;
-          }
-
-          // Check if logbook already filled for today
-          final logbooks = await _supabaseService.getLogbooks(
-            driverId: driverId,
-          );
-          final todayLog = logbooks
-              .where((l) => l['log_date'] == today)
-              .toList();
-          if (todayLog.isEmpty && _navKey.currentContext != null) {
-            showDialog(
-              context: _navKey.currentContext!,
-              builder: (ctx) => AlertDialog(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(16),
-                ),
-                title: Row(
-                  children: [
-                    const Icon(Icons.alarm, color: AppTheme.error, size: 28),
-                    const SizedBox(width: 8),
-                    Text(
-                      _loc.t('fill_logbook'),
-                      style: const TextStyle(
-                        color: AppTheme.error,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ],
-                ),
-                content: Text(
-                  "It's 9 PM! You haven't filled today's logbook entry yet. Please fill it before going to sleep.",
-                  style: const TextStyle(fontSize: 14),
-                ),
-                actions: [
-                  ElevatedButton(
-                    onPressed: () => Navigator.pop(ctx),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppTheme.primary,
-                      foregroundColor: Colors.white,
-                    ),
-                    child: const Text("OK, I'll fill it now"),
-                  ),
-                ],
-              ),
-            );
-          }
-        } catch (_) {}
-      }
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      // App resumed
     }
   }
 
   @override
   void dispose() {
-    WidgetsBinding.instance.removeObserver(this);
     _reminderTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
     _loc.dispose();
     super.dispose();
   }
 
   @override
-  void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _splashFired) {
-      // App came back from background - skip splash
-      setState(() => _resumingFromBg = true);
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      navigatorKey: _navKey,
+      title: 'Priyanshi Travel Agency',
+      debugShowCheckedModeBanner: false,
+      theme: AppTheme.darkTheme,
+      home: _buildAppHome(),
+      builder: (context, child) {
+        return AnimatedBuilder(
+          animation: _loc,
+          builder: (context, _) {
+            // For now, use LTR for all locales
+            return child!;
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildAppHome() {
+    return FutureBuilder<bool>(
+      future: _checkDirectorExists(),
+      builder: (context, snapshot) {
+        if (snapshot.connectionState == ConnectionState.waiting) {
+          return const Scaffold(
+            body: Center(
+              child: CircularProgressIndicator(),
+            ),
+          );
+        }
+
+        final directorExists = snapshot.data ?? false;
+
+        if (!directorExists) {
+          return FirstTimeSetupScreen(
+            authService: widget.authService,
+            firebaseService: widget.firebaseService,
+            onSetupComplete: () {
+              setState(() {}); // Rebuild to show login
+            },
+          );
+        }
+
+        // Check if user is already logged in
+        if (widget.authService.isLoggedIn) {
+          return _buildRoleBasedHome();
+        }
+
+        return AnimatedSplashScreen(onComplete: _onSplashComplete);
+      },
+    );
+  }
+
+  Future<bool> _checkDirectorExists() async {
+    try {
+      final directors = await widget.firebaseService.getProfilesRaw('director');
+      return directors.isNotEmpty;
+    } catch (_) {
+      return false;
     }
+  }
+
+  Widget _buildRoleBasedHome() {
+    final user = widget.authService.currentUser;
+    if (user == null) {
+      return AnimatedSplashScreen(onComplete: _onSplashComplete);
+    }
+
+    switch (user.role) {
+      case UserRole.director:
+        return const DirectorDashboardScreen();
+      case UserRole.staff:
+        return const StaffDashboardScreen();
+      case UserRole.driver:
+        return const DriverDashboardScreen();
+    }
+  }
+}
+
+class _PremiumLoader extends StatefulWidget {
+  const _PremiumLoader();
+
+  @override
+  State<_PremiumLoader> createState() => _PremiumLoaderState();
+}
+
+class _PremiumLoaderState extends State<_PremiumLoader>
+    with SingleTickerProviderStateMixin {
+  late AnimationController _controller;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = AnimationController(
+      duration: const Duration(seconds: 2),
+      vsync: this,
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'Priyanshi Travel Agency',
-      debugShowCheckedModeBanner: false,
-      navigatorKey: _navKey,
-      theme: AppTheme.lightTheme,
-      home: _buildHome(),
-    );
-  }
-
-  Widget _buildHome() {
-    // Show splash only once - during initial loading or dedicated splash phase
-    // Skip splash if resuming from background
-    if (!_splashFired && !_resumingFromBg) {
-      return AnimatedSplashScreen(onComplete: _onSplashComplete);
-    }
-    if (_resumingFromBg && _splashFired) {
-      // Already past splash, just go to app directly
-    }
-    // Still loading after splash - show simple loading indicator
-    if (_checkingLanguage || _checkingTables) {
-      return Scaffold(
-        body: Container(
-          color: AppTheme.background,
-          child: const Center(
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                CircularProgressIndicator(color: AppTheme.primary),
-                SizedBox(height: 16),
-                Text(
-                  'Loading...',
-                  style: TextStyle(color: AppTheme.textHint, fontSize: 14),
-                ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-    // Language selector
-    if (_needsLanguageSelection) {
-      return LanguageSelectorScreen(
-        onLanguageSelected: () =>
-            setState(() => _needsLanguageSelection = false),
-      );
-    }
-    // Setup screen
-    if (!_tablesExist) {
-      return SetupScreen(
-        supabaseService: _supabaseService,
-        onSetupDone: () {
-          _checkTables();
-        },
-      );
-    }
-    return _buildApp();
-  }
-
-  Future<void> _checkTables() async {
-    final exist = await _supabaseService.checkTablesExist();
-    setState(() {
-      _tablesExist = exist;
-    });
-  }
-
-  Widget _buildApp() {
     return AnimatedBuilder(
-      animation: _authService,
-      builder: (context, _) {
-        if (!_authService.isLoggedIn) {
-          return LoginScreen(
-            authService: _authService,
-            supabaseService: _supabaseService,
-          );
-        }
-        final user = _authService.currentUser!;
-        switch (user.role) {
-          case UserRole.director:
-            return DirectorDashboard(
-              authService: _authService,
-              supabaseService: _supabaseService,
-            );
-          case UserRole.driver:
-            return DriverDashboard(
-              authService: _authService,
-              supabaseService: _supabaseService,
-            );
-          case UserRole.staff:
-            return StaffDashboard(
-              authService: _authService,
-              supabaseService: _supabaseService,
-            );
-        }
+      animation: _controller,
+      builder: (context, child) {
+        return Stack(
+          alignment: Alignment.center,
+          children: [
+            // Outer ring
+            Transform.rotate(
+              angle: _controller.value * 2 * 3.14159,
+              child: Container(
+                width: 60,
+                height: 60,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: SweepGradient(
+                    colors: [
+                      AppTheme.accentTeal.withValues(alpha: 0),
+                      AppTheme.accentTeal.withValues(alpha: 0.3),
+                      AppTheme.accentTeal,
+                      AppTheme.highlightGold,
+                      AppTheme.accentTeal.withValues(alpha: 0.3),
+                      AppTheme.accentTeal.withValues(alpha: 0),
+                    ],
+                    stops: const [0.0, 0.3, 0.5, 0.6, 0.8, 1.0],
+                  ),
+                ),
+              ),
+            ),
+            // Inner ring (counter rotation)
+            Transform.rotate(
+              angle: -_controller.value * 2 * 3.14159,
+              child: Container(
+                width: 40,
+                height: 40,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: SweepGradient(
+                    colors: [
+                      AppTheme.highlightGold.withValues(alpha: 0),
+                      AppTheme.highlightGold.withValues(alpha: 0.2),
+                      AppTheme.highlightGold,
+                      AppTheme.accentTeal,
+                      AppTheme.highlightGold.withValues(alpha: 0.2),
+                      AppTheme.highlightGold.withValues(alpha: 0),
+                    ],
+                    stops: const [0.0, 0.3, 0.5, 0.6, 0.8, 1.0],
+                  ),
+                ),
+              ),
+            ),
+            // Center logo
+            Container(
+              width: 50,
+              height: 50,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: AppTheme.goldGradient,
+                boxShadow: AppTheme.goldGlowShadows,
+              ),
+              child: const Icon(
+                Icons.local_taxi_rounded,
+                color: AppTheme.primaryNavy,
+                size: 28,
+              ),
+            ),
+          ],
+        );
       },
     );
   }

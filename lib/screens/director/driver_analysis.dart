@@ -1,467 +1,633 @@
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import '../../services/auth_service.dart';
-import '../../services/supabase_service.dart';
+import '../../services/firebase_service.dart';
+import '../../services/app_theme.dart';
+import '../../services/localization_service.dart';
+import '../../widgets/premium_components.dart';
+import '../../widgets/premium_app_bar.dart';
 import 'package:intl/intl.dart';
 
 class DriverAnalysisScreen extends StatefulWidget {
   final AuthService authService;
-  final SupabaseService? supabaseService;
+  final FirebaseService firebaseService;
   const DriverAnalysisScreen({
     super.key,
     required this.authService,
-    this.supabaseService,
+    required this.firebaseService,
   });
 
   @override
   State<DriverAnalysisScreen> createState() => _DriverAnalysisScreenState();
 }
 
-class _DriverAnalysisScreenState extends State<DriverAnalysisScreen> {
+class _DriverAnalysisScreenState extends State<DriverAnalysisScreen>
+    with TickerProviderStateMixin {
   String _selectedMonth = DateFormat('yyyy-MM').format(DateTime.now());
+  late AnimationController _fadeController;
+
+  final AppLocalizations _loc = AppLocalizations();
+
+  @override
+  void initState() {
+    super.initState();
+    _fadeController = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _fadeController.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
-    if (widget.supabaseService == null) {
-      return _buildLegacyView();
-    }
-    return Container(
-      color: const Color(0xFFF5F5F5),
-      child: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: widget.supabaseService!.profileStream('driver'),
-        builder: (context, dSnap) {
-          final drivers = dSnap.data ?? [];
-          return StreamBuilder<List<Map<String, dynamic>>>(
-            stream: widget.supabaseService!.attendanceStream(),
-            builder: (context, aSnap) {
-              final allAtts = aSnap.data ?? [];
-              return StreamBuilder<List<Map<String, dynamic>>>(
-                stream: widget.supabaseService!.salaryAdvancesStream(),
-                builder: (context, advSnap) {
-                  final allAdvances = advSnap.data ?? [];
-                  return _buildContent(drivers, allAtts, allAdvances);
-                },
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildContent(
-    List<Map<String, dynamic>> drivers,
-    List<Map<String, dynamic>> allAtts,
-    List<Map<String, dynamic>> allAdvances,
-  ) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Driver Analysis',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1A237E),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: DateTime.now(),
-                    firstDate: DateTime(2024),
-                    lastDate: DateTime(2030),
-                  );
-                  if (picked != null) {
-                    setState(
-                      () =>
-                          _selectedMonth = DateFormat('yyyy-MM').format(picked),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.date_range, size: 16),
-                label: Text(
-                  _selectedMonth,
-                  style: const TextStyle(fontSize: 13),
-                ),
-              ),
-            ],
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: CustomScrollView(
+        slivers: [
+          PremiumSliverAppBar(
+            title: 'Driver Analysis',
+            subtitle: 'Performance metrics & salary insights',
+            authService: widget.authService,
+            gradient: AppTheme.infoGradient,
+            expandedHeight: 140,
           ),
-          const SizedBox(height: 10),
-          // All drivers summary pie chart
-          Builder(
-            builder: (_) {
-              final monthAtts = allAtts
-                  .where((a) => (a['date'] ?? '').startsWith(_selectedMonth))
-                  .toList();
-              final p = monthAtts.where((a) => a['status'] == 'present').length;
-              final ab = monthAtts.where((a) => a['status'] == 'absent').length;
-              final h = monthAtts.where((a) => a['status'] == 'holiday').length;
-              final total = p + ab + h;
-              if (total == 0) return const SizedBox.shrink();
-              return Card(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(14),
-                ),
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: Column(
-                    children: [
-                      const Text(
-                        'All Drivers Attendance',
-                        style: TextStyle(
-                          fontWeight: FontWeight.bold,
-                          fontSize: 14,
-                          color: Color(0xFF1A237E),
-                        ),
-                      ),
-                      const SizedBox(height: 10),
-                      SizedBox(
-                        height: 160,
-                        child: PieChart(
-                          PieChartData(
-                            sections: [
-                              PieChartSectionData(
-                                value: p.toDouble(),
-                                color: Colors.green,
-                                title: '$p P',
-                                radius: 50,
-                                titleStyle: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                ),
-                              ),
-                              PieChartSectionData(
-                                value: ab.toDouble(),
-                                color: Colors.red,
-                                title: '$ab A',
-                                radius: 50,
-                                titleStyle: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                ),
-                              ),
-                              PieChartSectionData(
-                                value: h.toDouble(),
-                                color: Colors.blue,
-                                title: '$h H',
-                                radius: 50,
-                                titleStyle: const TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 11,
-                                ),
-                              ),
-                            ],
-                            sectionsSpace: 2,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          _legend('Present', Colors.green),
-                          const SizedBox(width: 12),
-                          _legend('Absent', Colors.red),
-                          const SizedBox(width: 12),
-                          _legend('Holiday', Colors.blue),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-              );
-            },
+          SliverToBoxAdapter(
+            child: FadeTransition(
+              opacity: _fadeController,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.1),
+                  end: Offset.zero,
+                ).animate(CurvedAnimation(
+                  parent: _fadeController,
+                  curve: Curves.easeOutCubic,
+                )),
+                child: _buildContent(),
+              ),
+            ),
           ),
-          const SizedBox(height: 16),
-          // Individual drivers
-          ...drivers.map((driver) {
-            final driverId = driver['id'] as String;
-            final name = driver['name'] ?? 'Unknown';
-            final baseSalary =
-                double.tryParse(driver['salary']?.toString() ?? '0') ?? 0;
-            final monthAtts = allAtts
-                .where(
-                  (a) =>
-                      a['driver_id'] == driverId &&
-                      (a['date'] ?? '').startsWith(_selectedMonth),
-                )
-                .toList();
-            final present = monthAtts
-                .where((a) => a['status'] == 'present')
-                .length;
-            final absent = monthAtts
-                .where((a) => a['status'] == 'absent')
-                .length;
-            final holiday = monthAtts
-                .where((a) => a['status'] == 'holiday')
-                .length;
-            final total = present + absent + holiday;
-            final monthAdv = allAdvances
-                .where(
-                  (a) =>
-                      a['driver_id'] == driverId &&
-                      (a['advance_date'] ?? '').startsWith(_selectedMonth),
-                )
-                .toList();
-            final totalAdv = monthAdv.fold(
-              0.0,
-              (s, a) =>
-                  s + (double.tryParse(a['amount']?.toString() ?? '0') ?? 0),
-            );
-            final workingDays = present + holiday;
-            final perDay = baseSalary > 0 ? baseSalary / 30 : 0;
-            final finalSalary = (perDay * workingDays) - totalAdv;
-
-            return Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-              ),
-              child: ExpansionTile(
-                leading: CircleAvatar(
-                  radius: 18,
-                  backgroundColor: const Color(0xFF1A237E),
-                  child: Text(
-                    name[0].toUpperCase(),
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                    ),
-                  ),
-                ),
-                title: Text(
-                  name,
-                  style: const TextStyle(
-                    fontWeight: FontWeight.bold,
-                    fontSize: 14,
-                  ),
-                ),
-                subtitle: Text(
-                  'P:$present A:$absent H:$holiday | Salary: ₹${finalSalary.toStringAsFixed(0)}',
-                  style: const TextStyle(fontSize: 11),
-                ),
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      children: [
-                        // Individual pie chart
-                        if (total > 0)
-                          SizedBox(
-                            height: 150,
-                            child: PieChart(
-                              PieChartData(
-                                sections: [
-                                  PieChartSectionData(
-                                    value: present.toDouble(),
-                                    color: Colors.green,
-                                    title: '$present',
-                                    radius: 45,
-                                    titleStyle: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  PieChartSectionData(
-                                    value: absent.toDouble(),
-                                    color: Colors.red,
-                                    title: '$absent',
-                                    radius: 45,
-                                    titleStyle: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                  PieChartSectionData(
-                                    value: holiday.toDouble(),
-                                    color: Colors.blue,
-                                    title: '$holiday',
-                                    radius: 45,
-                                    titleStyle: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ],
-                                sectionsSpace: 2,
-                              ),
-                            ),
-                          ),
-                        const SizedBox(height: 12),
-                        // Salary breakdown
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: Colors.grey.shade50,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Column(
-                            children: [
-                              _row(
-                                'Base Salary',
-                                '₹${baseSalary.toStringAsFixed(0)}',
-                              ),
-                              _row('Working Days', '$workingDays / 30'),
-                              _row(
-                                'After Attendance',
-                                '₹${(perDay * workingDays).toStringAsFixed(0)}',
-                              ),
-                              _row(
-                                'Advance Taken',
-                                '- ₹${totalAdv.toStringAsFixed(0)}',
-                              ),
-                              const Divider(height: 12),
-                              _row(
-                                'Final Salary',
-                                '₹${finalSalary.toStringAsFixed(0)}',
-                                bold: true,
-                                color: const Color(0xFF1A237E),
-                              ),
-                            ],
-                          ),
-                        ),
-                        // Advances list
-                        if (monthAdv.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              'Advances:',
-                              style: TextStyle(
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.grey[700],
-                              ),
-                            ),
-                          ),
-                          ...monthAdv.map(
-                            (a) => Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 2),
-                              child: Row(
-                                mainAxisAlignment:
-                                    MainAxisAlignment.spaceBetween,
-                                children: [
-                                  Text(
-                                    '• ${a['reason'] ?? 'N/A'} (${a['advance_date']})',
-                                    style: const TextStyle(fontSize: 11),
-                                  ),
-                                  Text(
-                                    '₹${a['amount']}',
-                                    style: const TextStyle(
-                                      color: Colors.red,
-                                      fontSize: 11,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            );
-          }),
         ],
       ),
     );
   }
 
-  Widget _buildLegacyView() {
-    final drivers = widget.authService.drivers;
-    return Container(
-      color: const Color(0xFFF5F5F5),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Driver Performance',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.bold,
-                color: Color(0xFF1A237E),
-              ),
-            ),
-            const SizedBox(height: 14),
-            ...drivers.map(
-              (d) => Card(
-                margin: const EdgeInsets.only(bottom: 10),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: ListTile(
-                  leading: CircleAvatar(child: Text(d.name[0])),
-                  title: Text(
-                    d.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
+  Widget _buildContent() {
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: widget.firebaseService.profilesStream('driver'),
+      builder: (ctx, dSnap) {
+        return StreamBuilder<List<Map<String, dynamic>>>(
+          stream: widget.firebaseService.attendanceStream(),
+          builder: (ctx, aSnap) {
+            return StreamBuilder<List<Map<String, dynamic>>>(
+              stream: widget.firebaseService.salaryAdvancesStream(),
+              builder: (ctx, advSnap) {
+                final drivers = dSnap.data ?? [];
+                final allAtts = aSnap.data ?? [];
+                final allAdvances = advSnap.data ?? [];
+
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _buildMonthSelector(),
+                      const SizedBox(height: 24),
+
+                      // All drivers summary pie chart
+                      _buildOverallAttendanceChart(allAtts),
+                      const SizedBox(height: 24),
+
+                      // Individual drivers
+                      Text(
+                        'Individual Driver Performance',
+                        style: AppTheme.headlineSmall.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryNavy,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+
+                      if (drivers.isEmpty)
+                        PremiumEmptyState(
+                          icon: Icons.people_outline,
+                          title: 'No drivers found',
+                          message: 'Add drivers to view performance analytics',
+                        )
+                      else
+                        ...drivers.map((driver) {
+                          final driverId = driver['id'] as String;
+                          final name = driver['name'] ?? 'Unknown';
+                          final baseSalary =
+                              double.tryParse(driver['salary']?.toString() ?? '0') ?? 0;
+                          final monthAtts = allAtts
+                              .where(
+                                (a) =>
+                                    a['driver_id'] == driverId &&
+                                    (a['date'] ?? '').startsWith(_selectedMonth),
+                              )
+                              .toList();
+                          final present = monthAtts
+                              .where((a) => a['status'] == 'present')
+                              .length;
+                          final absent = monthAtts
+                              .where((a) => a['status'] == 'absent')
+                              .length;
+                          final holiday = monthAtts
+                              .where((a) => a['status'] == 'holiday')
+                              .length;
+                          final total = present + absent + holiday;
+                          final monthAdv = allAdvances
+                              .where(
+                                (a) =>
+                                    a['driver_id'] == driverId &&
+                                    (a['advance_date'] ?? '').startsWith(_selectedMonth),
+                              )
+                              .toList();
+                          final totalAdv = monthAdv.fold(
+                            0.0,
+                            (s, a) =>
+                                s + (double.tryParse(a['amount']?.toString() ?? '0') ?? 0),
+                          );
+                          final workingDays = present + holiday;
+                          final perDay = baseSalary > 0 ? baseSalary / 30.0 : 0.0;
+                          final finalSalary = (perDay * workingDays) - totalAdv;
+
+                          return _buildDriverCard(
+                            name: name,
+                            driverId: driverId,
+                            baseSalary: baseSalary,
+                            present: present,
+                            absent: absent,
+                            holiday: holiday,
+                            total: total,
+                            totalAdv: totalAdv,
+                            workingDays: workingDays,
+                            perDay: perDay,
+                            finalSalary: finalSalary,
+                            monthAdv: monthAdv,
+                          );
+                        }),
+                    ],
                   ),
-                  subtitle: Text(
-                    'Vehicle: ${d.vehicleAssigned ?? 'N/A'} | Salary: ₹${d.salary?.toStringAsFixed(0) ?? 'N/A'}',
-                  ),
-                ),
-              ),
-            ),
-          ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildMonthSelector() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          'Driver Analysis',
+          style: AppTheme.headlineSmall.copyWith(
+            fontWeight: FontWeight.w700,
+            color: AppTheme.primaryNavy,
+          ),
         ),
+        PremiumButtons.outlined(
+          label: _selectedMonth,
+          icon: Icons.calendar_month_rounded,
+          onPressed: () async {
+            final picked = await showDatePicker(
+              context: context,
+              initialDate: DateTime.now(),
+              firstDate: DateTime(2024),
+              lastDate: DateTime(2030),
+            );
+            if (picked != null) {
+              setState(
+                () => _selectedMonth = DateFormat('yyyy-MM').format(picked),
+              );
+            }
+          },
+          borderColor: AppTheme.glassBorder,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildOverallAttendanceChart(List<Map<String, dynamic>> allAtts) {
+    final monthAtts = allAtts
+        .where((a) => (a['date'] ?? '').startsWith(_selectedMonth))
+        .toList();
+    final p = monthAtts.where((a) => a['status'] == 'present').length;
+    final ab = monthAtts.where((a) => a['status'] == 'absent').length;
+    final h = monthAtts.where((a) => a['status'] == 'holiday').length;
+    final total = p + ab + h;
+
+    if (total == 0) {
+      return PremiumEmptyState(
+        icon: Icons.analytics_outlined,
+        title: 'No attendance data',
+        message: 'No attendance records for $_selectedMonth',
+      );
+    }
+
+    return AppTheme.glassCard(
+      padding: const EdgeInsets.all(24),
+      borderRadius: 20,
+      blur: 20,
+      child: Column(
+        children: [
+          Text(
+            'All Drivers Attendance',
+            style: AppTheme.titleLarge.copyWith(
+              fontWeight: FontWeight.w700,
+              color: AppTheme.primaryNavy,
+            ),
+          ),
+          const SizedBox(height: 20),
+          SizedBox(
+            height: 200,
+            child: Stack(
+              children: [
+                PieChart(
+                  PieChartData(
+                    sections: [
+                      PieChartSectionData(
+                        value: p.toDouble(),
+                        color: AppTheme.success,
+                        title: '$p',
+                        radius: 70,
+                        titleStyle: AppTheme.labelMedium.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      PieChartSectionData(
+                        value: ab.toDouble(),
+                        color: AppTheme.error,
+                        title: '$ab',
+                        radius: 70,
+                        titleStyle: AppTheme.labelMedium.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      PieChartSectionData(
+                        value: h.toDouble(),
+                        color: AppTheme.info,
+                        title: '$h',
+                        radius: 70,
+                        titleStyle: AppTheme.labelMedium.copyWith(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                    sectionsSpace: 3,
+                    centerSpaceRadius: 50,
+                    pieTouchData: PieTouchData(
+                      touchCallback: (event, response) {},
+                    ),
+                  ),
+                ),
+                Center(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        '$total',
+                        style: AppTheme.displayMedium.copyWith(
+                          fontWeight: FontWeight.w800,
+                          color: AppTheme.primaryNavy,
+                        ),
+                      ),
+                      Text(
+                        'Total Days',
+                        style: AppTheme.bodySmall.copyWith(
+                          color: AppTheme.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 20),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              _legend('Present', AppTheme.success, p),
+              const SizedBox(width: 24),
+              _legend('Absent', AppTheme.error, ab),
+              const SizedBox(width: 24),
+              _legend('Holiday', AppTheme.info, h),
+            ],
+          ),
+        ],
       ),
     );
   }
 
-  Widget _row(String label, String value, {bool bold = false, Color? color}) {
+  Widget _legend(String label, Color color, int count) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 12,
+          height: 12,
+          decoration: BoxDecoration(
+            color: color,
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: color.withValues(alpha: 0.3),
+                blurRadius: 4,
+                offset: const Offset(0, 2),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(width: 8),
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: AppTheme.labelMedium.copyWith(
+                fontWeight: FontWeight.w600,
+                color: AppTheme.textPrimary,
+              ),
+            ),
+            Text(
+              '$count days',
+              style: AppTheme.bodySmall.copyWith(
+                color: AppTheme.textMuted,
+              ),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDriverCard({
+    required String name,
+    required String driverId,
+    required double baseSalary,
+    required int present,
+    required int absent,
+    required int holiday,
+    required int total,
+    required double totalAdv,
+    required int workingDays,
+    required double perDay,
+    required double finalSalary,
+    required List<Map<String, dynamic>> monthAdv,
+  }) {
+    final attendancePercent = total > 0 ? (present + holiday) / total * 100 : 0.0;
+
+    return AppTheme.glassCard(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(20),
+      borderRadius: 20,
+      blur: 20,
+      child: ExpansionTile(
+        leading: Container(
+          padding: const EdgeInsets.all(12),
+          decoration: BoxDecoration(
+            gradient: AppTheme.goldGradient,
+            shape: BoxShape.circle,
+            boxShadow: [
+              BoxShadow(
+                color: AppTheme.highlightGold.withValues(alpha: 0.3),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ],
+          ),
+          child: Text(
+            name[0].toUpperCase(),
+            style: AppTheme.labelLarge.copyWith(
+              color: AppTheme.primaryNavy,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ),
+        title: Text(
+          name,
+          style: AppTheme.titleMedium.copyWith(
+            fontWeight: FontWeight.w700,
+            color: AppTheme.textPrimary,
+          ),
+        ),
+        subtitle: Text(
+          'P:$present  A:$absent  H:$holiday  |  Salary: ₹${finalSalary.toStringAsFixed(0)}',
+          style: AppTheme.bodySmall.copyWith(
+            color: AppTheme.textSecondary,
+          ),
+        ),
+        tilePadding: EdgeInsets.zero,
+        childrenPadding: const EdgeInsets.only(top: 8),
+        expandedCrossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                // Individual pie chart
+                if (total > 0)
+                  SizedBox(
+                    height: 180,
+                    child: Stack(
+                      children: [
+                        PieChart(
+                          PieChartData(
+                            sections: [
+                              PieChartSectionData(
+                                value: present.toDouble(),
+                                color: AppTheme.success,
+                                title: '$present',
+                                radius: 55,
+                                titleStyle: AppTheme.labelMedium.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              PieChartSectionData(
+                                value: absent.toDouble(),
+                                color: AppTheme.error,
+                                title: '$absent',
+                                radius: 55,
+                                titleStyle: AppTheme.labelMedium.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              PieChartSectionData(
+                                value: holiday.toDouble(),
+                                color: AppTheme.info,
+                                title: '$holiday',
+                                radius: 55,
+                                titleStyle: AppTheme.labelMedium.copyWith(
+                                  color: Colors.white,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            ],
+                            sectionsSpace: 3,
+                            centerSpaceRadius: 40,
+                          ),
+                        ),
+                        Center(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                '${attendancePercent.toStringAsFixed(0)}%',
+                                style: AppTheme.headlineSmall.copyWith(
+                                  fontWeight: FontWeight.w800,
+                                  color: AppTheme.primaryNavy,
+                                ),
+                              ),
+                              Text(
+                                'Attendance',
+                                style: AppTheme.bodySmall.copyWith(
+                                  color: AppTheme.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                const SizedBox(height: 20),
+
+                // Salary breakdown
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      colors: [
+                        AppTheme.surfaceVariant.withValues(alpha: 0.5),
+                        AppTheme.background.withValues(alpha: 0.8),
+                      ],
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                    ),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: AppTheme.glassBorder, width: 1),
+                  ),
+                  child: Column(
+                    children: [
+                      _row('Base Salary', '₹${baseSalary.toStringAsFixed(0)}', AppTheme.textMuted),
+                      _row('Working Days', '$workingDays / 30', AppTheme.accentTeal),
+                      _row(
+                        'After Attendance',
+                        '₹${(perDay * workingDays).toStringAsFixed(0)}',
+                        AppTheme.info,
+                      ),
+                      _row(
+                        'Advance Taken',
+                        '- ₹${totalAdv.toStringAsFixed(0)}',
+                        AppTheme.error,
+                      ),
+                      const Divider(height: 20, color: AppTheme.glassBorder),
+                      _row(
+                        'Final Salary',
+                        '₹${finalSalary.toStringAsFixed(0)}',
+                        AppTheme.primaryNavy,
+                        bold: true,
+                        isLarge: true,
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Advances list
+                if (monthAdv.isNotEmpty) ...[
+                  const SizedBox(height: 16),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      'Advances:',
+                      style: AppTheme.labelMedium.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: AppTheme.textSecondary,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  ...monthAdv.map(
+                    (a) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: AppTheme.glassCard(
+                        padding: const EdgeInsets.all(12),
+                        borderRadius: 12,
+                        blur: 10,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Text(
+                              '• ${a['reason'] ?? 'N/A'} (${a['advance_date']})',
+                              style: AppTheme.bodySmall.copyWith(
+                                color: AppTheme.textSecondary,
+                              ),
+                            ),
+                            Text(
+                              '₹${a['amount']}',
+                              style: AppTheme.labelSmall.copyWith(
+                                color: AppTheme.error,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(
+    String label,
+    String value,
+    Color color, {
+    bool bold = false,
+    bool isLarge = false,
+  }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             label,
-            style: TextStyle(
-              fontSize: 12,
-              color: Colors.grey[700],
-              fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+            style: (isLarge ? AppTheme.titleMedium : AppTheme.bodyMedium).copyWith(
+              color: AppTheme.textSecondary,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+              fontSize: isLarge ? 16 : 14,
             ),
           ),
           Text(
             value,
-            style: TextStyle(
-              fontSize: 12,
-              color: color ?? Colors.black87,
-              fontWeight: FontWeight.bold,
+            style: (isLarge ? AppTheme.titleLarge : AppTheme.bodyLarge).copyWith(
+              color: color,
+              fontWeight: FontWeight.w700,
+              fontSize: isLarge ? 20 : 15,
             ),
           ),
         ],
       ),
-    );
-  }
-
-  Widget _legend(String label, Color color) {
-    return Row(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        Container(
-          width: 10,
-          height: 10,
-          decoration: BoxDecoration(color: color, shape: BoxShape.circle),
-        ),
-        const SizedBox(width: 4),
-        Text(label, style: const TextStyle(fontSize: 11)),
-      ],
     );
   }
 }

@@ -1,9 +1,25 @@
+import 'package:flutter/material.dart';
+
 enum UserRole { driver, staff, director }
 
-class AppUser {
+extension UserRoleExtension on UserRole {
+  String get displayName {
+    switch (this) {
+      case UserRole.driver:
+        return 'Driver';
+      case UserRole.staff:
+        return 'Staff';
+      case UserRole.director:
+        return 'Director';
+    }
+  }
+}
+
+// SECURITY FIX: Removed password field - passwords are handled by Firebase Auth
+// and should NEVER be stored in the model or Firestore
+class UserModel {
   final String id;
   final String username;
-  final String password;
   final UserRole role;
   final String name;
   final String? phone;
@@ -13,11 +29,12 @@ class AppUser {
   final String? vehicleAssigned;
   final double? salary;
   final DateTime createdAt;
+  final bool isActive;
+  final DateTime? joiningDate;
 
-  AppUser({
+  UserModel({
     required this.id,
     required this.username,
-    required this.password,
     required this.role,
     required this.name,
     this.phone,
@@ -27,9 +44,36 @@ class AppUser {
     this.vehicleAssigned,
     this.salary,
     DateTime? createdAt,
+    this.isActive = true,
+    this.joiningDate,
   }) : createdAt = createdAt ?? DateTime.now();
 
-  AppUser copyWith({
+  factory UserModel.fromMap(Map<String, dynamic> map) {
+    return UserModel(
+      id: map['id'] as String,
+      username: map['username'] as String? ?? '',
+      role: UserRole.values.firstWhere(
+        (r) => r.name == map['role'],
+        orElse: () => UserRole.driver,
+      ),
+      name: map['name'] as String? ?? '',
+      phone: map['phone'] as String?,
+      email: map['email'] as String?,
+      address: map['address'] as String?,
+      licenseNumber: map['licenseNumber'] as String?,
+      vehicleAssigned: map['vehicleAssigned'] as String?,
+      salary: (map['salary'] as num?)?.toDouble(),
+      createdAt: map['createdAt'] is DateTime
+          ? map['createdAt'] as DateTime
+          : DateTime.parse(map['createdAt'] as String? ?? DateTime.now().toIso8601String()),
+      isActive: map['isActive'] as bool? ?? true,
+      joiningDate: (map['joiningDate'] as String?) != null
+          ? DateTime.parse(map['joiningDate'] as String)
+          : null,
+    );
+  }
+
+  UserModel copyWith({
     String? name,
     String? phone,
     String? email,
@@ -37,11 +81,11 @@ class AppUser {
     String? licenseNumber,
     String? vehicleAssigned,
     double? salary,
+    bool? isActive,
   }) {
-    return AppUser(
+    return UserModel(
       id: id,
       username: username,
-      password: password,
       role: role,
       name: name ?? this.name,
       phone: phone ?? this.phone,
@@ -51,13 +95,15 @@ class AppUser {
       vehicleAssigned: vehicleAssigned ?? this.vehicleAssigned,
       salary: salary ?? this.salary,
       createdAt: createdAt,
+      isActive: isActive ?? this.isActive,
+      joiningDate: joiningDate,
     );
   }
 
+  // SECURITY FIX: Password is NOT included in toMap - never stored in Firestore
   Map<String, dynamic> toMap() => {
         'id': id,
         'username': username,
-        'password': password,
         'role': role.name,
         'name': name,
         'phone': phone,
@@ -67,8 +113,14 @@ class AppUser {
         'vehicleAssigned': vehicleAssigned,
         'salary': salary,
         'createdAt': createdAt.toIso8601String(),
+        'isActive': isActive,
+        'joiningDate': joiningDate?.toIso8601String().split('T')[0],
       };
 }
+
+// Keep AppUser as alias for backward compatibility
+@Deprecated('Use UserModel instead')
+typedef AppUser = UserModel;
 
 class Vehicle {
   final String id;

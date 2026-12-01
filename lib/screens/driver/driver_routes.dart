@@ -1,155 +1,259 @@
 import 'package:flutter/material.dart';
-import '../../services/supabase_service.dart';
+import '../../services/auth_service.dart';
+import '../../services/firebase_service.dart';
 import '../../services/app_theme.dart';
+import '../../widgets/premium_components.dart';
+import '../../widgets/premium_app_bar.dart';
 
-class DriverRoutesScreen extends StatelessWidget {
-  final SupabaseService supabaseService;
+class DriverRoutesScreen extends StatefulWidget {
+  final AuthService authService;
+  final FirebaseService firebaseService;
   final String? driverId;
   const DriverRoutesScreen({
     super.key,
-    required this.supabaseService,
+    required this.authService,
+    required this.firebaseService,
     this.driverId,
   });
 
   @override
+  State<DriverRoutesScreen> createState() => _DriverRoutesScreenState();
+}
+
+class _DriverRoutesScreenState extends State<DriverRoutesScreen>
+    with TickerProviderStateMixin {
+  late AnimationController _fadeController;
+
+  @override
+  void initState() {
+    super.initState();
+    _fadeController = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _fadeController.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    return Container(
-      color: AppTheme.background,
-      child: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: supabaseService.tableStream('car_routes'),
-        builder: (context, snap) {
-          final allRoutes = snap.data ?? [];
-          final myRoutes = driverId != null
-              ? allRoutes.where((r) => r['driver_id'] == driverId).toList()
-              : [];
-          final otherRoutes = allRoutes
-              .where((r) => r['driver_id'] != driverId)
-              .toList();
-
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                // My Routes
-                Row(
-                  children: [
-                    const Icon(Icons.route, color: AppTheme.primary, size: 22),
-                    const SizedBox(width: 8),
-                    Text(
-                      'My Routes (${myRoutes.length})',
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.primary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                if (myRoutes.isEmpty)
-                  _emptyState('No routes assigned')
-                else
-                  ...myRoutes.map((r) => _routeCard(r, true)),
-
-                const SizedBox(height: 28),
-                // All routes
-                Row(
-                  children: [
-                    const Icon(
-                      Icons.map_outlined,
-                      color: AppTheme.textSecondary,
-                      size: 22,
-                    ),
-                    const SizedBox(width: 8),
-                    Text(
-                      'All Routes (${otherRoutes.length})',
-                      style: const TextStyle(
-                        fontSize: 17,
-                        fontWeight: FontWeight.bold,
-                        color: AppTheme.textSecondary,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 14),
-                ...otherRoutes.map((r) => _routeCard(r, false)),
-              ],
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: CustomScrollView(
+        slivers: [
+          PremiumSliverAppBar(
+            title: 'My Routes',
+            subtitle: 'Assigned routes & all available',
+            authService: widget.authService,
+            gradient: AppTheme.driverGradient,
+            expandedHeight: 120,
+          ),
+          SliverToBoxAdapter(
+            child: FadeTransition(
+              opacity: _fadeController,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.1),
+                  end: Offset.zero,
+                ).animate(CurvedAnimation(
+                  parent: _fadeController,
+                  curve: Curves.easeOutCubic,
+                )),
+                child: _buildContent(),
+              ),
             ),
-          );
-        },
+          ),
+        ],
       ),
     );
   }
 
-  Widget _routeCard(Map<String, dynamic> r, bool isMine) {
+  Widget _buildContent() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // My Routes Section
+          _buildSectionHeader('My Routes', Icons.route_rounded, AppTheme.info),
+          const SizedBox(height: 16),
+          StreamBuilder<List<Map<String, dynamic>>>(
+            stream: widget.firebaseService.carRoutesStream(),
+            builder: (context, snap) {
+              final allRoutes = snap.data ?? [];
+              final myRoutes = widget.driverId != null
+                  ? allRoutes.where((r) => r['driver_id'] == widget.driverId).toList()
+                  : [];
+              final otherRoutes = allRoutes
+                  .where((r) => r['driver_id'] != widget.driverId)
+                  .toList();
+
+              if (myRoutes.isEmpty) {
+                return PremiumEmptyState(
+                  icon: Icons.route_outlined,
+                  title: 'No routes assigned',
+                  message: 'Your assigned routes will appear here',
+                );
+              }
+              return Column(
+                children: myRoutes.asMap().entries.map((entry) {
+                  return _buildRouteCard(entry.value, true, entry.key);
+                }).toList(),
+              );
+            },
+          ),
+
+          const SizedBox(height: 32),
+
+          // All Routes Section
+          _buildSectionHeader('All Available Routes', Icons.map_outlined, AppTheme.warning),
+          const SizedBox(height: 16),
+          StreamBuilder<List<Map<String, dynamic>>>(
+            stream: widget.firebaseService.carRoutesStream(),
+            builder: (context, snap) {
+              final allRoutes = snap.data ?? [];
+              final otherRoutes = allRoutes
+                  .where((r) => r['driver_id'] != widget.driverId)
+                  .toList();
+
+              if (otherRoutes.isEmpty) {
+                return PremiumEmptyState(
+                  icon: Icons.map_outlined,
+                  title: 'No other routes available',
+                  message: 'All routes are currently assigned',
+                );
+              }
+              return Column(
+                children: otherRoutes.asMap().entries.map((entry) {
+                  return _buildRouteCard(entry.value, false, entry.key);
+                }).toList(),
+              );
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSectionHeader(String title, IconData icon, Color color) {
+    return Row(
+      children: [
+        Container(
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.15),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, color: color, size: 22),
+        ),
+        const SizedBox(width: 12),
+        Text(
+          title,
+          style: AppTheme.titleLarge.copyWith(
+            fontWeight: FontWeight.w700,
+            color: AppTheme.primaryNavy,
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRouteCard(Map<String, dynamic> r, bool isMine, int index) {
     final distance = double.tryParse(r['distance_km']?.toString() ?? '0') ?? 0;
     final time = double.tryParse(r['estimated_time']?.toString() ?? '0') ?? 0;
-    final name =
-        r['route_name']?.toString() ?? '${r['from'] ?? ''} - ${r['to'] ?? ''}';
+    final name = r['route_name']?.toString() ?? '${r['from'] ?? ''} - ${r['to'] ?? ''}';
 
-    return Card(
-      margin: const EdgeInsets.only(bottom: 10),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
+    return TweenAnimationBuilder<double>(
+      duration: Duration(milliseconds: 300 + (index * 50)),
+      tween: Tween(begin: 0, end: 1),
+      curve: Curves.easeOutCubic,
+      builder: (context, value, child) {
+        return Opacity(
+          opacity: value,
+          child: Transform.translate(
+            offset: Offset(0, 20 * (1 - value)),
+            child: child,
+          ),
+        );
+      },
+      child: AppTheme.glassCard(
+        margin: const EdgeInsets.only(bottom: 16),
+        padding: const EdgeInsets.all(20),
+        borderRadius: 20,
+        blur: 20,
         child: Row(
           children: [
             Container(
-              padding: const EdgeInsets.all(10),
+              padding: const EdgeInsets.all(12),
               decoration: BoxDecoration(
-                color: isMine
-                    ? AppTheme.primary.withValues(alpha: 0.1)
-                    : AppTheme.textHint.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(10),
+                gradient: LinearGradient(
+                  colors: isMine
+                      ? [
+                          AppTheme.info.withValues(alpha: 0.2),
+                          AppTheme.info.withValues(alpha: 0.1),
+                        ]
+                      : [
+                          AppTheme.warning.withValues(alpha: 0.15),
+                          AppTheme.warning.withValues(alpha: 0.05),
+                        ],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: (isMine ? AppTheme.info : AppTheme.warning).withValues(alpha: 0.3),
+                ),
               ),
               child: Icon(
-                Icons.route,
-                color: isMine ? AppTheme.primary : AppTheme.textHint,
-                size: 22,
+                Icons.route_rounded,
+                color: isMine ? AppTheme.info : AppTheme.warning,
+                size: 24,
               ),
             ),
-            const SizedBox(width: 14),
+            const SizedBox(width: 16),
             Expanded(
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
                     name,
-                    style: TextStyle(
-                      fontWeight: FontWeight.bold,
-                      fontSize: 14,
-                      color: isMine ? AppTheme.primary : AppTheme.textPrimary,
+                    style: AppTheme.titleMedium.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: isMine ? AppTheme.primaryNavy : AppTheme.textPrimary,
                     ),
                   ),
-                  const SizedBox(height: 4),
+                  const SizedBox(height: 8),
                   Row(
                     children: [
                       Icon(
-                        Icons.location_on_outlined,
+                        Icons.location_on_rounded,
                         size: 14,
                         color: AppTheme.success,
                       ),
                       Text(
                         ' ${r['from'] ?? ''}',
-                        style: const TextStyle(fontSize: 11),
+                        style: AppTheme.bodySmall.copyWith(color: AppTheme.textMuted),
                       ),
                       const Padding(
-                        padding: EdgeInsets.symmetric(horizontal: 6),
+                        padding: EdgeInsets.symmetric(horizontal: 8),
                         child: Icon(
-                          Icons.arrow_forward,
+                          Icons.arrow_forward_rounded,
                           size: 12,
-                          color: AppTheme.textHint,
+                          color: AppTheme.textMuted,
                         ),
                       ),
                       Icon(
-                        Icons.flag_outlined,
+                        Icons.flag_rounded,
                         size: 14,
                         color: AppTheme.error,
                       ),
                       Text(
                         ' ${r['to'] ?? ''}',
-                        style: const TextStyle(fontSize: 11),
+                        style: AppTheme.bodySmall.copyWith(color: AppTheme.textMuted),
                       ),
                     ],
                   ),
@@ -159,40 +263,43 @@ class DriverRoutesScreen extends StatelessWidget {
             Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
-                Text(
-                  '${distance.toStringAsFixed(0)} km',
-                  style: const TextStyle(
-                    fontWeight: FontWeight.w600,
-                    fontSize: 13,
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppTheme.info.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.info.withValues(alpha: 0.2)),
+                  ),
+                  child: Text(
+                    '${distance.toStringAsFixed(0)} km',
+                    style: AppTheme.bodyMedium.copyWith(
+                      fontWeight: FontWeight.w700,
+                      color: AppTheme.info,
+                      fontFamily: 'Inter',
+                    ),
                   ),
                 ),
-                Text(
-                  '${time.toStringAsFixed(1)} hrs',
-                  style: TextStyle(color: AppTheme.textHint, fontSize: 11),
+                const SizedBox(height: 6),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: AppTheme.warning.withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: AppTheme.warning.withValues(alpha: 0.2)),
+                  ),
+                  child: Text(
+                    '${time.toStringAsFixed(1)} hrs',
+                    style: AppTheme.bodySmall.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: AppTheme.warning,
+                      fontFamily: 'Inter',
+                    ),
+                  ),
                 ),
               ],
             ),
           ],
         ),
-      ),
-    );
-  }
-
-  Widget _emptyState(String msg) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(32),
-      decoration: BoxDecoration(
-        color: AppTheme.surface,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: AppTheme.divider),
-      ),
-      child: Column(
-        children: [
-          Icon(Icons.route, size: 40, color: AppTheme.textHint),
-          const SizedBox(height: 8),
-          Text(msg, style: TextStyle(color: AppTheme.textHint)),
-        ],
       ),
     );
   }

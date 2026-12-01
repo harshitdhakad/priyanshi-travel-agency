@@ -1,54 +1,49 @@
 import 'package:flutter/material.dart';
-import '../../services/supabase_service.dart';
+import '../../services/firebase_service.dart';
 import '../../services/app_theme.dart';
+import '../../services/localization_service.dart';
+import '../../widgets/premium_components.dart';
+import '../../widgets/premium_app_bar.dart';
+import '../../models/vehicle_model.dart';
 import 'package:intl/intl.dart';
 
 class DieselDetailsScreen extends StatefulWidget {
-  final SupabaseService supabaseService;
-  const DieselDetailsScreen({super.key, required this.supabaseService});
+  final FirebaseService firebaseService;
+  const DieselDetailsScreen({super.key, required this.firebaseService});
 
   @override
   State<DieselDetailsScreen> createState() => _DieselDetailsScreenState();
 }
 
-class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
-  List<Map<String, dynamic>> _vehicles = [];
-  List<Map<String, dynamic>> _purchases = [];
+class _DieselDetailsScreenState extends State<DieselDetailsScreen>
+    with TickerProviderStateMixin {
   String? _selectedVehicleId;
-  bool _loading = true;
-  String? _error;
+  late AnimationController _fadeController;
+  late AnimationController _pulseController;
+
+  final AppLocalizations _loc = AppLocalizations();
 
   @override
   void initState() {
     super.initState();
-    _loadData();
+    _fadeController = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    )..forward();
+
+    _pulseController = AnimationController(
+      duration: const Duration(seconds: 2),
+      vsync: this,
+    )..repeat(reverse: true);
   }
 
-  Future<void> _loadData() async {
-    if (!mounted) return;
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-    try {
-      final vehicles = await widget.supabaseService.getVehicles();
-      final purchases = await widget.supabaseService.getDieselPurchases();
-      if (!mounted) return;
-      setState(() {
-        _vehicles = vehicles;
-        _purchases = purchases;
-        _loading = false;
-      });
-    } catch (e) {
-      if (!mounted) return;
-      setState(() {
-        _error = e.toString();
-        _loading = false;
-      });
-    }
+  @override
+  void dispose() {
+    _fadeController.dispose();
+    _pulseController.dispose();
+    super.dispose();
   }
 
-  /// Safe date to string helper
   static String _dateStr(dynamic val) {
     if (val == null) return '';
     if (val is DateTime) return DateFormat('yyyy-MM-dd').format(val);
@@ -61,20 +56,21 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
     return val.toString();
   }
 
-  // ── Add Diesel Purchase Dialog ──
   void _showAddDiesel({String? preselectVehicleId}) async {
-    final vehicles = _vehicles;
+    final vehicles = await widget.firebaseService.getVehiclesRaw();
     if (vehicles.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('No vehicles available'),
-          backgroundColor: Colors.orange,
-        ),
-      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(_loc.t('no_vehicles_available')),
+            backgroundColor: AppTheme.warning,
+          ),
+        );
+      }
       return;
     }
 
-    String? selVehicle = preselectVehicleId;
+    String selVehicle = preselectVehicleId ?? vehicles.first['id'] as String;
     final amtCtrl = TextEditingController();
     final litersCtrl = TextEditingController();
     final odoCtrl = TextEditingController();
@@ -87,13 +83,11 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setS) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: const Text(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+          title: Text(
             'Add Diesel Purchase',
-            style: TextStyle(
-              color: AppTheme.primary,
+            style: AppTheme.headlineSmall.copyWith(
+              color: AppTheme.primaryNavy,
               fontWeight: FontWeight.bold,
             ),
           ),
@@ -101,62 +95,43 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                DropdownButtonFormField<String>(
-                  value: selVehicle,
-                  decoration: const InputDecoration(
-                    labelText: 'Select Vehicle',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: vehicles
-                      .map(
-                        (v) => DropdownMenuItem<String>(
-                          value: v['id'] as String,
-                          child: Text(
-                            '${v['car_name'] ?? ''} ${v['number_plate'] ?? ''}',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      )
-                      .toList(),
+                PremiumSegmentedControl<String>(
+                  options: vehicles.map((v) => v['id'] as String).toList(),
+                  selected: selVehicle,
                   onChanged: (v) => setS(() => selVehicle = v),
+                  labelBuilder: (v) {
+                    final vehicle = vehicles.firstWhere((vh) => vh['id'] == v);
+                    return '${vehicle['car_name']} ${vehicle['number_plate']}';
+                  },
                 ),
-                const SizedBox(height: 10),
-                TextField(
+                const SizedBox(height: 16),
+                PremiumTextField(
                   controller: amtCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Amount (₹)',
-                    border: OutlineInputBorder(),
-                  ),
+                  label: 'Amount (₹)',
                   keyboardType: TextInputType.number,
+                  prefixIcon: Icons.currency_rupee_rounded,
                 ),
-                const SizedBox(height: 10),
-                TextField(
+                const SizedBox(height: 12),
+                PremiumTextField(
                   controller: litersCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Liters',
-                    border: OutlineInputBorder(),
-                  ),
+                  label: 'Liters',
                   keyboardType: TextInputType.number,
+                  prefixIcon: Icons.opacity_rounded,
                 ),
-                const SizedBox(height: 10),
-                TextField(
+                const SizedBox(height: 12),
+                PremiumTextField(
                   controller: odoCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Odometer Reading (KM)',
-                    hintText: 'Current odometer KM',
-                    border: OutlineInputBorder(),
-                    prefixIcon: Icon(Icons.speed, size: 18),
-                  ),
+                  label: 'Odometer Reading (KM)',
+                  hint: 'Current odometer KM',
                   keyboardType: TextInputType.number,
+                  prefixIcon: Icons.speed_rounded,
                 ),
-                const SizedBox(height: 10),
-                TextField(
+                const SizedBox(height: 12),
+                PremiumTextField(
                   controller: dateCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Date',
-                    border: OutlineInputBorder(),
-                  ),
-                  readOnly: true,
+                  label: 'Date',
+                  prefixIcon: Icons.calendar_today_rounded,
+                  enabled: false,
                   onTap: () async {
                     final p = await showDatePicker(
                       context: ctx,
@@ -173,18 +148,22 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
             ),
           ),
           actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(ctx),
-              child: const Text('Cancel'),
+            PremiumButtons.ghost(
+              label: _loc.t('cancel'),
+              onPressed: saving ? () {} : () => Navigator.pop(ctx),
             ),
-            ElevatedButton(
+            PremiumButtons.primary(
+              label: saving ? 'Saving...' : 'Save',
+              icon: Icons.save_rounded,
+              isLoading: saving,
+              isFullWidth: false,
               onPressed: saving
-                  ? null
+                  ? () {}
                   : () async {
-                      if (selVehicle == null) {
+                      if (selVehicle.isEmpty) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Please select a vehicle'),
+                          SnackBar(
+                            content: Text(_loc.t('please_select_vehicle')),
                             backgroundColor: AppTheme.warning,
                           ),
                         );
@@ -192,8 +171,8 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
                       }
                       if (amtCtrl.text.isEmpty) {
                         ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text('Please enter amount'),
+                          SnackBar(
+                            content: Text(_loc.t('please_enter_amount')),
                             backgroundColor: AppTheme.warning,
                           ),
                         );
@@ -203,22 +182,27 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
                       try {
                         final vehicle = vehicles.firstWhere(
                           (v) => v['id'] == selVehicle,
-                          orElse: () => <String, dynamic>{},
+                          orElse: () => <String, dynamic>{
+                            'id': '',
+                            'car_name': '',
+                            'model_no': '',
+                            'number_plate': '',
+                            'year': 0,
+                          },
                         );
-                        await widget.supabaseService.addDieselPurchase(
-                          vehicleId: selVehicle,
-                          vehicleNumber: vehicle['number_plate'] as String?,
-                          amount: double.tryParse(amtCtrl.text) ?? 0,
-                          liters: double.tryParse(litersCtrl.text),
-                          odometerReading: double.tryParse(odoCtrl.text),
-                          date: dateCtrl.text,
-                        );
+                        await widget.firebaseService.addDieselPurchase({
+                          'vehicle_id': selVehicle,
+                          'vehicle_number': vehicle['number_plate'] as String,
+                          'amount': double.tryParse(amtCtrl.text) ?? 0,
+                          'liters': double.tryParse(litersCtrl.text),
+                          'odometer_reading': double.tryParse(odoCtrl.text),
+                          'purchase_date': dateCtrl.text,
+                        });
                         if (ctx.mounted) Navigator.pop(ctx);
-                        await _loadData();
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Diesel purchase added'),
+                            SnackBar(
+                              content: Text(_loc.t('diesel_purchase_added')),
                               backgroundColor: AppTheme.success,
                             ),
                           );
@@ -228,27 +212,13 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
                         if (mounted) {
                           ScaffoldMessenger.of(context).showSnackBar(
                             SnackBar(
-                              content: Text('Error saving: $e'),
+                              content: Text('Error: $e'),
                               backgroundColor: AppTheme.error,
                             ),
                           );
                         }
                       }
                     },
-              style: ElevatedButton.styleFrom(
-                backgroundColor: AppTheme.primary,
-                foregroundColor: Colors.white,
-              ),
-              child: saving
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        color: Colors.white,
-                        strokeWidth: 2,
-                      ),
-                    )
-                  : const Text('Save'),
             ),
           ],
         ),
@@ -258,302 +228,350 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (_loading) {
-      return const Center(
-        child: CircularProgressIndicator(color: AppTheme.primary),
-      );
-    }
-    if (_error != null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              const Icon(Icons.error_outline, size: 48, color: Colors.red),
-              const SizedBox(height: 12),
-              Text(
-                'Error: $_error',
-                style: const TextStyle(color: Colors.red, fontSize: 12),
-                textAlign: TextAlign.center,
-              ),
-              const SizedBox(height: 16),
-              ElevatedButton.icon(
-                onPressed: _loadData,
-                icon: const Icon(Icons.refresh),
-                label: const Text('Retry'),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: StreamBuilder<List<Map<String, dynamic>>>(
+        stream: widget.firebaseService.vehiclesStream(),
+        builder: (ctx, vSnap) {
+          return StreamBuilder<List<Map<String, dynamic>>>(
+            stream: widget.firebaseService.dieselPurchasesStream(),
+            builder: (ctx, pSnap) {
+              final vehicles = vSnap.data ?? [];
+              final purchases = pSnap.data ?? [];
 
-    // If a vehicle is selected, show its diesel details
-    if (_selectedVehicleId != null) {
-      return _buildVehicleDieselDetails();
-    }
-    // Otherwise show the car list
-    return _buildVehicleList();
+              // If a vehicle is selected, show its diesel details
+              if (_selectedVehicleId != null) {
+                return _buildVehicleDieselDetails(vehicles, purchases);
+              }
+              // Otherwise show the car list
+              return _buildVehicleList(vehicles, purchases);
+            },
+          );
+        },
+      ),
+    );
   }
 
   // ════════════════════════════════════════
   //  VEHICLE LIST VIEW
   // ════════════════════════════════════════
-  Widget _buildVehicleList() {
+  Widget _buildVehicleList(
+    List<Map<String, dynamic>> vehicles,
+    List<Map<String, dynamic>> purchases,
+  ) {
     // Calculate totals
-    final totalLitres = _purchases.fold(
+    final totalLitres = purchases.fold(
       0.0,
       (s, r) => s + (double.tryParse(r['liters']?.toString() ?? '0') ?? 0),
     );
-    final totalAmount = _purchases.fold(
+    final totalAmount = purchases.fold(
       0.0,
       (s, r) => s + (double.tryParse(r['amount']?.toString() ?? '0') ?? 0),
     );
 
-    return RefreshIndicator(
-      onRefresh: _loadData,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Header row
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                const Text(
-                  'Diesel Details',
-                  style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: AppTheme.primary,
-                  ),
-                ),
-                ElevatedButton.icon(
-                  onPressed: () => _showAddDiesel(),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ],
+    return CustomScrollView(
+      slivers: [
+        PremiumSliverAppBar(
+          title: 'Diesel Details',
+          subtitle: 'Fleet fuel management & analytics',
+          gradient: AppTheme.warningGradient,
+          expandedHeight: 140,
+          actions: [
+            PremiumButtons.gold(
+              label: 'Add Purchase',
+              icon: Icons.add_rounded,
+              onPressed: () => _showAddDiesel(),
+              isFullWidth: false,
             ),
-            const SizedBox(height: 12),
-            // Summary cards
-            Row(
-              children: [
-                _summaryCard(
-                  'Total Litres',
-                  '${totalLitres.toStringAsFixed(1)} L',
-                  AppTheme.warning,
-                ),
-                const SizedBox(width: 10),
-                _summaryCard(
-                  'Total Spent',
-                  '₹${totalAmount.toStringAsFixed(0)}',
-                  AppTheme.primary,
-                ),
-                const SizedBox(width: 10),
-                _summaryCard(
-                  'Records',
-                  '${_purchases.length}',
-                  AppTheme.success,
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            const Text(
-              'Select Vehicle',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.primary,
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (_vehicles.isEmpty)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(32),
-                decoration: BoxDecoration(
-                  color: AppTheme.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.divider),
-                ),
-                child: Column(
-                  children: [
-                    Icon(
-                      Icons.directions_car_outlined,
-                      size: 40,
-                      color: AppTheme.textHint,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'No vehicles found',
-                      style: TextStyle(color: AppTheme.textHint),
-                    ),
-                  ],
-                ),
-              )
-            else
-              ..._vehicles.map((v) {
-                final vId = v['id'] as String;
-                final vPurchases = _purchases
-                    .where((p) => p['vehicle_id'] == vId)
-                    .toList();
-                final vLitres = vPurchases.fold(
-                  0.0,
-                  (s, r) =>
-                      s +
-                      (double.tryParse(r['liters']?.toString() ?? '0') ?? 0),
-                );
-                final vAmount = vPurchases.fold(
-                  0.0,
-                  (s, r) =>
-                      s +
-                      (double.tryParse(r['amount']?.toString() ?? '0') ?? 0),
-                );
-                // Last purchase date
-                String lastDate = '-';
-                if (vPurchases.isNotEmpty) {
-                  lastDate = _displayDate(vPurchases.last['purchase_date']);
-                }
-                // Avg mileage calculation
-                String avgMileage = '-';
-                if (vPurchases.length >= 2) {
-                  final sorted = List<Map<String, dynamic>>.from(vPurchases)
-                    ..sort(
-                      (a, b) => _dateStr(
-                        a['purchase_date'],
-                      ).compareTo(_dateStr(b['purchase_date'])),
-                    );
-                  double totalM = 0;
-                  int cnt = 0;
-                  for (int i = 1; i < sorted.length; i++) {
-                    final prevOdo =
-                        double.tryParse(
-                          sorted[i - 1]['odometer_reading']?.toString() ?? '0',
-                        ) ??
-                        0;
-                    final currOdo =
-                        double.tryParse(
-                          sorted[i]['odometer_reading']?.toString() ?? '0',
-                        ) ??
-                        0;
-                    final prevL =
-                        double.tryParse(
-                          sorted[i - 1]['liters']?.toString() ?? '0',
-                        ) ??
-                        0;
-                    final km = currOdo - prevOdo;
-                    if (km > 0 && prevL > 0) {
-                      totalM += km / prevL;
-                      cnt++;
-                    }
-                  }
-                  if (cnt > 0) {
-                    avgMileage = '${(totalM / cnt).toStringAsFixed(1)} KM/L';
-                  }
-                }
-
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(12),
-                    onTap: () => setState(() => _selectedVehicleId = vId),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color: AppTheme.warning.withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: const Icon(
-                              Icons.local_gas_station,
-                              color: AppTheme.warning,
-                              size: 24,
-                            ),
-                          ),
-                          const SizedBox(width: 14),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  '${v['car_name'] ?? ''} ${v['number_plate'] ?? ''}',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                const SizedBox(height: 4),
-                                Text(
-                                  '${vPurchases.length} records  •  Last: $lastDate',
-                                  style: TextStyle(
-                                    color: Colors.grey[500],
-                                    fontSize: 11,
-                                  ),
-                                ),
-                                const SizedBox(height: 2),
-                                Row(
-                                  children: [
-                                    Text(
-                                      '${vLitres.toStringAsFixed(1)}L',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.warning,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Text(
-                                      '₹${vAmount.toStringAsFixed(0)}',
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.primary,
-                                      ),
-                                    ),
-                                    if (avgMileage != '-') ...[
-                                      const SizedBox(width: 8),
-                                      Text(
-                                        avgMileage,
-                                        style: const TextStyle(
-                                          fontSize: 11,
-                                          fontWeight: FontWeight.bold,
-                                          color: AppTheme.success,
-                                        ),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ],
-                            ),
-                          ),
-                          const Icon(
-                            Icons.chevron_right,
-                            color: AppTheme.textHint,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                );
-              }),
+            const SizedBox(width: 8),
           ],
         ),
+        SliverToBoxAdapter(
+          child: FadeTransition(
+            opacity: _fadeController,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.1),
+                end: Offset.zero,
+              ).animate(CurvedAnimation(
+                parent: _fadeController,
+                curve: Curves.easeOutCubic,
+              )),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    // Summary cards with pulse animation
+                    _buildSummaryCards(totalLitres, totalAmount, purchases.length),
+                    const SizedBox(height: 24),
+
+                    // Vehicle list
+                    Text(
+                      'Select Vehicle',
+                      style: AppTheme.headlineSmall.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.primaryNavy,
+                      ),
+                    ),
+                    const SizedBox(height: 16),
+
+                    if (vehicles.isEmpty)
+                      PremiumEmptyState(
+                        icon: Icons.directions_car_outlined,
+                        title: 'No vehicles found',
+                        message: 'Add vehicles to track diesel purchases',
+                        actionLabel: 'Add Vehicle',
+                        onAction: () {},
+                      )
+                    else
+                      ListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: vehicles.length,
+                        itemBuilder: (context, index) {
+                          final v = vehicles[index];
+                          final vPurchases = purchases
+                              .where((p) => p['vehicle_id'] == v['id'])
+                              .toList();
+                          final vLitres = vPurchases.fold(
+                            0.0,
+                            (s, r) =>
+                                s +
+                                (double.tryParse(r['liters']?.toString() ?? '0') ?? 0),
+                          );
+                          final vAmount = vPurchases.fold(
+                            0.0,
+                            (s, r) =>
+                                s +
+                                (double.tryParse(r['amount']?.toString() ?? '0') ?? 0),
+                          );
+                          // Last purchase date
+                          String lastDate = '-';
+                          if (vPurchases.isNotEmpty) {
+                            lastDate = _displayDate(vPurchases.last['purchase_date']);
+                          }
+                          // Avg mileage calculation
+                          String avgMileage = '-';
+                          if (vPurchases.length >= 2) {
+                            final sorted = List<Map<String, dynamic>>.from(vPurchases)
+                              ..sort(
+                                (a, b) => _dateStr(
+                                  a['purchase_date'],
+                                ).compareTo(_dateStr(b['purchase_date'])),
+                              );
+                            double totalM = 0;
+                            int cnt = 0;
+                            for (int i = 1; i < sorted.length; i++) {
+                              final prevOdo =
+                                  double.tryParse(
+                                    sorted[i - 1]['odometer_reading']?.toString() ??
+                                        '0',
+                                  ) ??
+                                  0;
+                              final currOdo =
+                                  double.tryParse(
+                                    sorted[i]['odometer_reading']?.toString() ?? '0',
+                                  ) ??
+                                  0;
+                              final prevL =
+                                  double.tryParse(
+                                    sorted[i - 1]['liters']?.toString() ?? '0',
+                                  ) ??
+                                  0;
+                              final km = currOdo - prevOdo;
+                              if (km > 0 && prevL > 0) {
+                                totalM += km / prevL;
+                                cnt++;
+                              }
+                            }
+                            if (cnt > 0) {
+                              avgMileage = '${(totalM / cnt).toStringAsFixed(1)} KM/L';
+                            }
+                          }
+
+                          return _buildVehicleCard(
+                            vehicle: v,
+                            purchaseCount: vPurchases.length,
+                            totalLitres: vLitres,
+                            totalAmount: vAmount,
+                            lastDate: lastDate,
+                            avgMileage: avgMileage,
+                            onTap: () => setState(() => _selectedVehicleId = v['id'] as String),
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildSummaryCards(
+    double totalLitres,
+    double totalAmount,
+    int recordCount,
+  ) {
+    return AnimatedBuilder(
+      animation: _pulseController,
+      builder: (context, child) {
+        return Row(
+          children: [
+            Expanded(
+              child: PremiumStatCard(
+                label: 'Total Litres',
+                value: '${totalLitres.toStringAsFixed(1)} L',
+                icon: Icons.local_gas_station_rounded,
+                iconColor: AppTheme.warning,
+                gradient: AppTheme.warningGradient,
+                subtitle: 'Fuel consumed',
+                              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: PremiumStatCard(
+                label: 'Total Spent',
+                value: '₹${totalAmount.toStringAsFixed(0)}',
+                icon: Icons.currency_rupee_rounded,
+                iconColor: AppTheme.primaryNavy,
+                gradient: AppTheme.primaryGradient,
+                subtitle: 'Fuel cost',
+                              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: PremiumStatCard(
+                label: 'Records',
+                value: '$recordCount',
+                icon: Icons.receipt_long_rounded,
+                iconColor: AppTheme.success,
+                gradient: LinearGradient(
+                  colors: [AppTheme.success, AppTheme.success],
+                ),
+                subtitle: 'Entries',
+                              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildVehicleCard({
+    required Map<String, dynamic> vehicle,
+    required int purchaseCount,
+    required double totalLitres,
+    required double totalAmount,
+    required String lastDate,
+    required String avgMileage,
+    required VoidCallback onTap,
+  }) {
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 200),
+      curve: Curves.easeOutCubic,
+      margin: const EdgeInsets.only(bottom: 12),
+      child: AppTheme.glassCard(
+        padding: const EdgeInsets.all(18),
+        borderRadius: 18,
+        blur: 20,
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            borderRadius: BorderRadius.circular(18),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    gradient: AppTheme.warningGradient,
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppTheme.warning.withValues(alpha: 0.3),
+                        blurRadius: 16,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.local_gas_station_rounded,
+                    color: AppTheme.primaryNavy,
+                    size: 28,
+                  ),
+                ),
+                const SizedBox(width: 16),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${vehicle['car_name']} ${vehicle['number_plate']}',
+                        style: AppTheme.titleMedium.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        '$purchaseCount records  •  Last: $lastDate',
+                        style: AppTheme.bodySmall.copyWith(
+                          color: AppTheme.textMuted,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          _miniStat('${totalLitres.toStringAsFixed(1)}L', AppTheme.warning),
+                          const SizedBox(width: 12),
+                          _miniStat('₹${totalAmount.toStringAsFixed(0)}', AppTheme.primaryNavy),
+                          if (avgMileage != '-') ...[
+                            const SizedBox(width: 12),
+                            _miniStat(avgMileage, AppTheme.success),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    gradient: AppTheme.goldGradient,
+                    shape: BoxShape.circle,
+                    boxShadow: [
+                      BoxShadow(
+                        color: AppTheme.highlightGold.withValues(alpha: 0.3),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: const Icon(
+                    Icons.chevron_right_rounded,
+                    color: AppTheme.primaryNavy,
+                    size: 22,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _miniStat(String value, Color color) {
+    return Text(
+      value,
+      style: AppTheme.labelMedium.copyWith(
+        fontSize: 12,
+        fontWeight: FontWeight.w700,
+        color: color,
       ),
     );
   }
@@ -561,13 +579,22 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
   // ════════════════════════════════════════
   //  VEHICLE DIESEL DETAILS VIEW
   // ════════════════════════════════════════
-  Widget _buildVehicleDieselDetails() {
+  Widget _buildVehicleDieselDetails(
+    List<Map<String, dynamic>> vehicles,
+    List<Map<String, dynamic>> purchases,
+  ) {
     final vId = _selectedVehicleId!;
-    final vehicle = _vehicles.firstWhere(
+    final vehicle = vehicles.firstWhere(
       (v) => v['id'] == vId,
-      orElse: () => <String, dynamic>{},
+      orElse: () => <String, dynamic>{
+        'id': '',
+        'car_name': '',
+        'model_no': '',
+        'number_plate': '',
+        'year': 0,
+      },
     );
-    final vPurchases = _purchases
+    final vPurchases = purchases
         .where((p) => p['vehicle_id'] == vId)
         .toList()
         .reversed
@@ -581,242 +608,251 @@ class _DieselDetailsScreenState extends State<DieselDetailsScreen> {
       (s, r) => s + (double.tryParse(r['amount']?.toString() ?? '0') ?? 0),
     );
 
-    return RefreshIndicator(
-      onRefresh: _loadData,
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Back button + title
-            Row(
-              children: [
-                IconButton(
-                  onPressed: () => setState(() => _selectedVehicleId = null),
-                  icon: const Icon(Icons.arrow_back),
-                ),
-                Expanded(
-                  child: Text(
-                    '${vehicle['car_name'] ?? ''} ${vehicle['number_plate'] ?? ''}',
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: AppTheme.primary,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-                ),
-                ElevatedButton.icon(
-                  onPressed: () => _showAddDiesel(preselectVehicleId: vId),
-                  icon: const Icon(Icons.add, size: 18),
-                  label: const Text('Add'),
-                  style: ElevatedButton.styleFrom(
-                    backgroundColor: AppTheme.primary,
-                    foregroundColor: Colors.white,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                ),
-              ],
+    return CustomScrollView(
+      slivers: [
+        PremiumSliverAppBar(
+          title: '${vehicle['car_name']} ${vehicle['number_plate']}',
+          subtitle: 'Diesel purchase history & analytics',
+          gradient: AppTheme.warningGradient,
+          expandedHeight: 120,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new_rounded, color: Colors.white),
+            onPressed: () => setState(() => _selectedVehicleId = null),
+          ),
+          actions: [
+            PremiumButtons.gold(
+              label: 'Add Purchase',
+              icon: Icons.add_rounded,
+              onPressed: () => _showAddDiesel(preselectVehicleId: vId),
+              isFullWidth: false,
             ),
-            const SizedBox(height: 12),
-            // Summary cards for this vehicle
-            Row(
-              children: [
-                _summaryCard(
-                  'Litres',
-                  '${vLitres.toStringAsFixed(1)} L',
-                  AppTheme.warning,
-                ),
-                const SizedBox(width: 10),
-                _summaryCard(
-                  'Spent',
-                  '₹${vAmount.toStringAsFixed(0)}',
-                  AppTheme.primary,
-                ),
-                const SizedBox(width: 10),
-                _summaryCard(
-                  'Records',
-                  '${vPurchases.length}',
-                  AppTheme.success,
-                ),
-              ],
-            ),
-            const SizedBox(height: 18),
-            const Text(
-              'Purchase History',
-              style: TextStyle(
-                fontSize: 15,
-                fontWeight: FontWeight.bold,
-                color: AppTheme.primary,
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (vPurchases.isEmpty)
-              Container(
-                width: double.infinity,
-                padding: const EdgeInsets.all(32),
-                decoration: BoxDecoration(
-                  color: AppTheme.surface,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: AppTheme.divider),
-                ),
+            const SizedBox(width: 8),
+          ],
+        ),
+        SliverToBoxAdapter(
+          child: FadeTransition(
+            opacity: _fadeController,
+            child: SlideTransition(
+              position: Tween<Offset>(
+                begin: const Offset(0, 0.1),
+                end: Offset.zero,
+              ).animate(CurvedAnimation(
+                parent: _fadeController,
+                curve: Curves.easeOutCubic,
+              )),
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(20),
                 child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(
-                      Icons.local_gas_station_outlined,
-                      size: 40,
-                      color: AppTheme.textHint,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'No diesel records for this vehicle',
-                      style: TextStyle(color: AppTheme.textHint),
-                    ),
-                  ],
-                ),
-              )
-            else
-              ...vPurchases.asMap().entries.map((entry) {
-                final idx = entry.key;
-                final p = entry.value;
-                // Mileage calculation
-                String? mileageStr;
-                if (idx < vPurchases.length - 1) {
-                  // Previous in reversed list = next chronologically
-                  final next = vPurchases[idx + 1];
-                  final currOdo =
-                      double.tryParse(
-                        p['odometer_reading']?.toString() ?? '0',
-                      ) ??
-                      0;
-                  final nextOdo =
-                      double.tryParse(
-                        next['odometer_reading']?.toString() ?? '0',
-                      ) ??
-                      0;
-                  final liters =
-                      double.tryParse(p['liters']?.toString() ?? '0') ?? 0;
-                  final km = currOdo - nextOdo;
-                  if (km > 0 && liters > 0) {
-                    mileageStr =
-                        '${km.toStringAsFixed(0)} KM / ${liters.toStringAsFixed(1)}L = ${(km / liters).toStringAsFixed(1)} KM/L';
-                  }
-                }
-                return Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(14),
-                    child: Row(
+                    // Summary cards
+                    Row(
                       children: [
-                        Container(
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: AppTheme.warning.withValues(alpha: 0.1),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(
-                            Icons.local_gas_station,
-                            color: AppTheme.warning,
-                            size: 24,
-                          ),
-                        ),
-                        const SizedBox(width: 14),
                         Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                _displayDate(p['purchase_date']),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                '${p['liters'] ?? 0}L  •  Odo: ${p['odometer_reading'] ?? 0} KM',
-                                style: TextStyle(
-                                  color: Colors.grey[500],
-                                  fontSize: 12,
-                                ),
-                              ),
-                              if (mileageStr != null) ...[
-                                const SizedBox(height: 4),
-                                Row(
-                                  children: [
-                                    const Icon(
-                                      Icons.speed,
-                                      size: 12,
-                                      color: AppTheme.success,
-                                    ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      mileageStr,
-                                      style: const TextStyle(
-                                        fontSize: 11,
-                                        fontWeight: FontWeight.bold,
-                                        color: AppTheme.success,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ],
-                            ],
+                          child: PremiumStatCard(
+                            label: 'Litres',
+                            value: '${vLitres.toStringAsFixed(1)} L',
+                            icon: Icons.local_gas_station_rounded,
+                            iconColor: AppTheme.warning,
+                            gradient: AppTheme.warningGradient,
                           ),
                         ),
-                        Text(
-                          '₹${(double.tryParse(p['amount']?.toString() ?? '0') ?? 0).toStringAsFixed(0)}',
-                          style: const TextStyle(
-                            color: AppTheme.primary,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 15,
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PremiumStatCard(
+                            label: 'Spent',
+                            value: '₹${vAmount.toStringAsFixed(0)}',
+                            icon: Icons.currency_rupee_rounded,
+                            iconColor: AppTheme.primaryNavy,
+                            gradient: AppTheme.primaryGradient,
+                          ),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: PremiumStatCard(
+                            label: 'Records',
+                            value: '${vPurchases.length}',
+                            icon: Icons.list_alt_rounded,
+                            iconColor: AppTheme.success,
+                            gradient: LinearGradient(
+                              colors: [AppTheme.success, AppTheme.success],
+                            ),
                           ),
                         ),
                       ],
                     ),
-                  ),
-                );
-              }),
-          ],
+                    const SizedBox(height: 24),
+
+                    // Purchase History
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          'Purchase History',
+                          style: AppTheme.headlineSmall.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: AppTheme.primaryNavy,
+                          ),
+                        ),
+                        Text(
+                          '${vPurchases.length} entries',
+                          style: AppTheme.bodySmall.copyWith(
+                            color: AppTheme.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 16),
+
+                    if (vPurchases.isEmpty)
+                      PremiumEmptyState(
+                        icon: Icons.local_gas_station_outlined,
+                        title: 'No diesel records',
+                        message: 'Add purchases to track fuel for this vehicle',
+                        actionLabel: 'Add Purchase',
+                        onAction: () => _showAddDiesel(preselectVehicleId: vId),
+                      )
+                    else
+                      ListView.builder(
+                        shrinkWrap: true,
+                        physics: const NeverScrollableScrollPhysics(),
+                        itemCount: vPurchases.length,
+                        itemBuilder: (context, index) {
+                          final idx = index;
+                          final p = vPurchases[index];
+                          // Mileage calculation
+                          String? mileageStr;
+                          if (idx < vPurchases.length - 1) {
+                            final next = vPurchases[idx + 1];
+                            final currOdo =
+                                double.tryParse(
+                                  p['odometer_reading']?.toString() ?? '0',
+                                ) ??
+                                0;
+                            final nextOdo =
+                                double.tryParse(
+                                  next['odometer_reading']?.toString() ?? '0',
+                                ) ??
+                                0;
+                            final liters =
+                                double.tryParse(p['liters']?.toString() ?? '0') ?? 0;
+                            final km = currOdo - nextOdo;
+                            if (km > 0 && liters > 0) {
+                              mileageStr =
+                                  '${km.toStringAsFixed(0)} KM / ${liters.toStringAsFixed(1)}L = ${(km / liters).toStringAsFixed(1)} KM/L';
+                            }
+                          }
+                          return _buildPurchaseCard(p, mileageStr);
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
         ),
-      ),
+      ],
     );
   }
 
-  Widget _summaryCard(String label, String value, Color color) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.all(14),
-        decoration: BoxDecoration(
-          color: color,
-          borderRadius: BorderRadius.circular(12),
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              value,
-              style: const TextStyle(
-                fontSize: 16,
-                fontWeight: FontWeight.bold,
-                color: Colors.white,
-              ),
+  Widget _buildPurchaseCard(Map<String, dynamic> p, String? mileageStr) {
+    return AppTheme.glassCard(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(18),
+      borderRadius: 16,
+      blur: 16,
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              gradient: AppTheme.warningGradient,
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: [
+                BoxShadow(
+                  color: AppTheme.warning.withValues(alpha: 0.2),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
             ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: TextStyle(
-                color: Colors.white.withValues(alpha: 0.8),
-                fontSize: 11,
-              ),
+            child: const Icon(
+              Icons.local_gas_station_rounded,
+              color: AppTheme.primaryNavy,
+              size: 26,
             ),
-          ],
-        ),
+          ),
+          const SizedBox(width: 16),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  _displayDate(p['purchase_date']),
+                  style: AppTheme.titleMedium.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: AppTheme.textPrimary,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '${p['liters'] ?? 0}L  •  Odo: ${p['odometer_reading'] ?? 0} KM',
+                  style: AppTheme.bodySmall.copyWith(
+                    color: AppTheme.textMuted,
+                  ),
+                ),
+                if (mileageStr != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 4,
+                        ),
+                        decoration: BoxDecoration(
+                          gradient: LinearGradient(
+                            colors: [
+                              AppTheme.success.withValues(alpha: 0.15),
+                              AppTheme.success.withValues(alpha: 0.05),
+                            ],
+                          ),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.speed_rounded,
+                              size: 12,
+                              color: AppTheme.success,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              mileageStr,
+                              style: AppTheme.labelSmall.copyWith(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: AppTheme.success,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ],
+            ),
+          ),
+          Text(
+            '₹${(double.tryParse(p['amount']?.toString() ?? '0') ?? 0).toStringAsFixed(0)}',
+            style: AppTheme.titleLarge.copyWith(
+              color: AppTheme.primaryNavy,
+              fontWeight: FontWeight.w800,
+            ),
+          ),
+        ],
       ),
     );
   }

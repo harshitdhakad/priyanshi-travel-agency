@@ -1,14 +1,21 @@
 import 'package:flutter/material.dart';
-import '../../services/supabase_service.dart';
+import '../../services/auth_service.dart';
+import '../../services/firebase_service.dart';
+import '../../services/app_theme.dart';
+import '../../services/localization_service.dart';
+import '../../widgets/premium_components.dart';
+import '../../widgets/premium_app_bar.dart';
 import 'package:intl/intl.dart';
 
 class SalaryManagementScreen extends StatefulWidget {
-  final SupabaseService supabaseService;
+  final AuthService authService;
+  final FirebaseService firebaseService;
   final bool isDriverView;
   final String? currentDriverId;
   const SalaryManagementScreen({
     super.key,
-    required this.supabaseService,
+    required this.authService,
+    required this.firebaseService,
     this.isDriverView = false,
     this.currentDriverId,
   });
@@ -17,8 +24,27 @@ class SalaryManagementScreen extends StatefulWidget {
   State<SalaryManagementScreen> createState() => _SalaryManagementScreenState();
 }
 
-class _SalaryManagementScreenState extends State<SalaryManagementScreen> {
+class _SalaryManagementScreenState extends State<SalaryManagementScreen>
+    with TickerProviderStateMixin {
   String _selectedMonth = DateFormat('yyyy-MM').format(DateTime.now());
+  late AnimationController _fadeController;
+
+  final AppLocalizations _loc = AppLocalizations();
+
+  @override
+  void initState() {
+    super.initState();
+    _fadeController = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    )..forward();
+  }
+
+  @override
+  void dispose() {
+    _fadeController.dispose();
+    super.dispose();
+  }
 
   void _showAdvanceDialog({String? driverId, String? driverName}) {
     final amtCtrl = TextEditingController();
@@ -26,85 +52,74 @@ class _SalaryManagementScreenState extends State<SalaryManagementScreen> {
     final dateCtrl = TextEditingController(
       text: DateFormat('yyyy-MM-dd').format(DateTime.now()),
     );
+
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text(
           driverName != null ? 'Advance for $driverName' : 'Add Advance',
-          style: const TextStyle(
-            color: Color(0xFF1A237E),
+          style: AppTheme.headlineSmall.copyWith(
+            color: AppTheme.primaryNavy,
             fontWeight: FontWeight.bold,
           ),
         ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: amtCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Amount (₹)',
-                border: OutlineInputBorder(),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              PremiumTextField(
+                controller: amtCtrl,
+                label: 'Amount (₹)',
+                keyboardType: TextInputType.number,
+                prefixIcon: Icons.currency_rupee_rounded,
               ),
-              keyboardType: TextInputType.number,
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: reasonCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Reason (what for?)',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 12),
+              PremiumTextField(
+                controller: reasonCtrl,
+                label: 'Reason (what for?)',
+                prefixIcon: Icons.note_alt_outlined,
               ),
-            ),
-            const SizedBox(height: 10),
-            TextField(
-              controller: dateCtrl,
-              decoration: const InputDecoration(
-                labelText: 'Date',
-                border: OutlineInputBorder(),
+              const SizedBox(height: 12),
+              PremiumTextField(
+                controller: dateCtrl,
+                label: 'Date',
+                prefixIcon: Icons.calendar_today_rounded,
+                readOnly: true,
+                onTap: () async {
+                  final p = await showDatePicker(
+                    context: ctx,
+                    initialDate: DateTime.now(),
+                    firstDate: DateTime(2024),
+                    lastDate: DateTime(2030),
+                  );
+                  if (p != null) {
+                    dateCtrl.text = DateFormat('yyyy-MM-dd').format(p);
+                  }
+                },
               ),
-              readOnly: true,
-              onTap: () async {
-                final p = await showDatePicker(
-                  context: ctx,
-                  initialDate: DateTime.now(),
-                  firstDate: DateTime(2024),
-                  lastDate: DateTime(2030),
-                );
-                if (p != null) {
-                  dateCtrl.text = DateFormat('yyyy-MM-dd').format(p);
-                }
-              },
-            ),
-          ],
+            ],
+          ),
         ),
         actions: [
-          TextButton(
+          PremiumButtons.ghost(
+            label: _loc.t('cancel'),
             onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
           ),
-          ElevatedButton(
+          PremiumButtons.primary(
+            label: _loc.t('save'),
+            icon: Icons.save_rounded,
+            isLoading: false,
             onPressed: () async {
               if (amtCtrl.text.isEmpty || driverId == null) return;
-              await widget.supabaseService.addSalaryAdvance(
-                driverId: driverId,
-                amount: double.tryParse(amtCtrl.text) ?? 0,
-                reason: reasonCtrl.text,
-                date: dateCtrl.text,
-              );
-              Navigator.pop(ctx);
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Advance added'),
-                  backgroundColor: Colors.green,
-                ),
-              );
+              await widget.firebaseService.addSalaryAdvance({
+                'driverId': driverId,
+                'amount': double.tryParse(amtCtrl.text) ?? 0,
+                'reason': reasonCtrl.text,
+                'date': dateCtrl.text,
+              });
+              if (ctx.mounted) Navigator.pop(ctx);
             },
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1A237E),
-              foregroundColor: Colors.white,
-            ),
-            child: const Text('Add'),
           ),
         ],
       ),
@@ -113,383 +128,440 @@ class _SalaryManagementScreenState extends State<SalaryManagementScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      color: const Color(0xFFF5F5F5),
-      child: StreamBuilder<List<Map<String, dynamic>>>(
-        stream: widget.supabaseService.profileStream('driver'),
-        builder: (context, driverSnap) {
-          final drivers = driverSnap.data ?? [];
-          return StreamBuilder<List<Map<String, dynamic>>>(
-            stream: widget.supabaseService.attendanceStream(),
-            builder: (context, attSnap) {
-              final allAtts = attSnap.data ?? [];
-              return StreamBuilder<List<Map<String, dynamic>>>(
-                stream: widget.supabaseService.salaryAdvancesStream(),
-                builder: (context, advSnap) {
-                  final allAdvances = advSnap.data ?? [];
-                  return StreamBuilder<List<Map<String, dynamic>>>(
-                    stream: widget.supabaseService.salaryPaymentsStream(),
-                    builder: (context, paySnap) {
-                      final allPayments = paySnap.data ?? [];
-                      return _buildContent(
-                        drivers,
-                        allAtts,
-                        allAdvances,
-                        allPayments,
-                      );
-                    },
-                  );
-                },
-              );
-            },
-          );
-        },
-      ),
-    );
-  }
-
-  Widget _buildContent(
-    List<Map<String, dynamic>> drivers,
-    List<Map<String, dynamic>> allAtts,
-    List<Map<String, dynamic>> allAdvances,
-    List<Map<String, dynamic>> allPayments,
-  ) {
-    var displayDrivers = drivers;
-    if (widget.isDriverView && widget.currentDriverId != null) {
-      displayDrivers = drivers
-          .where((d) => d['id'] == widget.currentDriverId)
-          .toList();
-    }
-
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Month selector
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              const Text(
-                'Salary Management',
-                style: TextStyle(
-                  fontSize: 17,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF1A237E),
-                ),
-              ),
-              TextButton.icon(
-                onPressed: () async {
-                  final picked = await showDatePicker(
-                    context: context,
-                    initialDate: DateTime.now(),
-                    firstDate: DateTime(2024),
-                    lastDate: DateTime(2030),
-                  );
-                  if (picked != null) {
-                    setState(
-                      () =>
-                          _selectedMonth = DateFormat('yyyy-MM').format(picked),
-                    );
-                  }
-                },
-                icon: const Icon(Icons.date_range, size: 16),
-                label: Text(
-                  _selectedMonth,
-                  style: const TextStyle(fontSize: 13),
-                ),
-              ),
-            ],
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: CustomScrollView(
+        slivers: [
+          PremiumSliverAppBar(
+            title: widget.isDriverView ? _loc.t('my_salary') : _loc.t('salary_management'),
+            subtitle: widget.isDriverView
+                ? 'Your earnings overview'
+                : 'Monthly salary calculations & advances',
+            authService: widget.authService,
+            gradient: AppTheme.goldGradient,
+            expandedHeight: 140,
           ),
-          const SizedBox(height: 12),
-          ...displayDrivers.map((driver) {
-            final driverId = driver['id'] as String;
-            final driverName = driver['name'] ?? 'Unknown';
-            final baseSalary =
-                double.tryParse(driver['salary']?.toString() ?? '0') ?? 0;
-            // Attendance for this month
-            final monthAtts = allAtts
-                .where(
-                  (a) =>
-                      a['driver_id'] == driverId &&
-                      (a['date'] ?? '').startsWith(_selectedMonth),
-                )
-                .toList();
-            final present = monthAtts
-                .where((a) => a['status'] == 'present')
-                .length;
-            final absent = monthAtts
-                .where((a) => a['status'] == 'absent')
-                .length;
-            final holiday = monthAtts
-                .where((a) => a['status'] == 'holiday')
-                .length;
-            final workingDays = present + holiday;
-            final perDay = baseSalary > 0 ? baseSalary / 30 : 0;
-            final attendanceSalary = perDay * workingDays;
-            // Advances this month
-            final monthAdvances = allAdvances
-                .where(
-                  (a) =>
-                      a['driver_id'] == driverId &&
-                      (a['advance_date'] ?? '').startsWith(_selectedMonth),
-                )
-                .toList();
-            final totalAdvance = monthAdvances.fold(
-              0.0,
-              (s, a) =>
-                  s + (double.tryParse(a['amount']?.toString() ?? '0') ?? 0),
-            );
-            // Final salary
-            final finalSalary = attendanceSalary - totalAdvance;
-            // Payment status
-            final payment = allPayments
-                .where(
-                  (p) =>
-                      p['driver_id'] == driverId &&
-                      p['month'] == _selectedMonth,
-                )
-                .toList();
-            final isPaid =
-                payment.isNotEmpty && payment.first['is_paid'] == true;
-
-            return Card(
-              margin: const EdgeInsets.only(bottom: 12),
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(14),
+          SliverToBoxAdapter(
+            child: FadeTransition(
+              opacity: _fadeController,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.1),
+                  end: Offset.zero,
+                ).animate(CurvedAnimation(
+                  parent: _fadeController,
+                  curve: Curves.easeOutCubic,
+                )),
+                child: _buildContent(),
               ),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Row(
-                          children: [
-                            CircleAvatar(
-                              radius: 18,
-                              backgroundColor: const Color(0xFF1A237E),
-                              child: Text(
-                                driverName[0].toUpperCase(),
-                                style: const TextStyle(
-                                  color: Colors.white,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 10),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  driverName,
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                Text(
-                                  'Base: ₹${baseSalary.toStringAsFixed(0)}/month',
-                                  style: TextStyle(
-                                    color: Colors.grey[500],
-                                    fontSize: 11,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                        if (!widget.isDriverView)
-                          Column(
-                            children: [
-                              if (!isPaid)
-                                ElevatedButton(
-                                  onPressed: () =>
-                                      widget.supabaseService.markSalaryPaid(
-                                        driverId: driverId,
-                                        month: _selectedMonth,
-                                        amount: finalSalary,
-                                        isPaid: true,
-                                      ),
-                                  style: ElevatedButton.styleFrom(
-                                    backgroundColor: Colors.green,
-                                    foregroundColor: Colors.white,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                      vertical: 6,
-                                    ),
-                                    minimumSize: Size.zero,
-                                  ),
-                                  child: const Text(
-                                    'Mark Paid',
-                                    style: TextStyle(fontSize: 11),
-                                  ),
-                                )
-                              else
-                                const Chip(
-                                  label: Text(
-                                    'PAID',
-                                    style: TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 11,
-                                    ),
-                                  ),
-                                  backgroundColor: Colors.green,
-                                  padding: EdgeInsets.zero,
-                                ),
-                            ],
-                          ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    // Salary breakdown
-                    Container(
-                      padding: const EdgeInsets.all(10),
-                      decoration: BoxDecoration(
-                        color: Colors.grey.shade50,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Column(
-                        children: [
-                          _row(
-                            'Base Salary',
-                            '₹${baseSalary.toStringAsFixed(0)}',
-                            Colors.grey,
-                          ),
-                          _row(
-                            'Working Days',
-                            '$workingDays / 30',
-                            Colors.blue,
-                          ),
-                          _row(
-                            'Present: $present | Absent: $absent | Holiday: $holiday',
-                            '',
-                            Colors.grey,
-                          ),
-                          _row(
-                            'After Attendance',
-                            '₹${attendanceSalary.toStringAsFixed(0)}',
-                            Colors.blue,
-                          ),
-                          _row(
-                            'Advance Taken',
-                            '- ₹${totalAdvance.toStringAsFixed(0)}',
-                            Colors.red,
-                          ),
-                          const Divider(height: 16),
-                          _row(
-                            'Final Salary',
-                            '₹${finalSalary.toStringAsFixed(0)}',
-                            isPaid ? Colors.green : const Color(0xFF1A237E),
-                            bold: true,
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    // Advance button & list
-                    Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        Text(
-                          'Advances This Month',
-                          style: TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.grey[700],
-                          ),
-                        ),
-                        if (!widget.isDriverView)
-                          TextButton.icon(
-                            onPressed: () => _showAdvanceDialog(
-                              driverId: driverId,
-                              driverName: driverName,
-                            ),
-                            icon: const Icon(Icons.add, size: 14),
-                            label: const Text(
-                              'Add Advance',
-                              style: TextStyle(fontSize: 12),
-                            ),
-                            style: TextButton.styleFrom(
-                              foregroundColor: Colors.orange,
-                            ),
-                          ),
-                      ],
-                    ),
-                    if (monthAdvances.isEmpty)
-                      Text(
-                        'No advances',
-                        style: TextStyle(color: Colors.grey[400], fontSize: 12),
-                      )
-                    else
-                      ...monthAdvances.map(
-                        (adv) => Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '• ${adv['reason'] ?? 'No reason'} — ${adv['advance_date']}',
-                                  style: const TextStyle(fontSize: 12),
-                                ),
-                              ),
-                              Text(
-                                '₹${adv['amount']}',
-                                style: const TextStyle(
-                                  color: Colors.red,
-                                  fontWeight: FontWeight.bold,
-                                  fontSize: 12,
-                                ),
-                              ),
-                              if (!widget.isDriverView)
-                                IconButton(
-                                  icon: const Icon(
-                                    Icons.close,
-                                    size: 14,
-                                    color: Colors.red,
-                                  ),
-                                  onPressed: () async {
-                                    await widget.supabaseService
-                                        .deleteSalaryAdvance(adv['id']);
-                                  },
-                                ),
-                            ],
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            );
-          }),
+            ),
+          ),
         ],
       ),
     );
   }
 
-  Widget _row(String label, String value, Color color, {bool bold = false}) {
+  Widget _buildContent() {
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: widget.firebaseService.profilesStream('driver'),
+      builder: (ctx, dSnap) {
+        return StreamBuilder<List<Map<String, dynamic>>>(
+          stream: widget.firebaseService.attendanceStream(),
+          builder: (ctx, aSnap) {
+            return StreamBuilder<List<Map<String, dynamic>>>(
+              stream: widget.firebaseService.salaryAdvancesStream(),
+              builder: (ctx, advSnap) {
+                return StreamBuilder<List<Map<String, dynamic>>>(
+                  stream: widget.firebaseService.salariesStream(month: _selectedMonth),
+                  builder: (ctx, paySnap) {
+                    final drivers = dSnap.data ?? [];
+                    final allAtts = aSnap.data ?? [];
+                    final allAdvances = advSnap.data ?? [];
+                    final allPayments = paySnap.data ?? [];
+
+                    var displayDrivers = drivers;
+                    if (widget.isDriverView && widget.currentDriverId != null) {
+                      displayDrivers = drivers
+                          .where((d) => d['id'] == widget.currentDriverId)
+                          .toList();
+                    }
+
+                    return SingleChildScrollView(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildMonthSelector(),
+                          const SizedBox(height: 24),
+                          ...displayDrivers.map((driver) {
+                            final driverId = driver['id'];
+                            final driverName = driver['name'];
+                            final baseSalary = driver['salary'] ?? 0;
+
+                            final monthAtts = allAtts
+                                .where(
+                                  (a) =>
+                                      a['driver_id'] == driverId &&
+                                      (a['date'] ?? '').startsWith(_selectedMonth),
+                                )
+                                .toList();
+                            final present = monthAtts
+                                .where((a) => a['status'] == 'present')
+                                .length;
+                            final absent = monthAtts
+                                .where((a) => a['status'] == 'absent')
+                                .length;
+                            final holiday = monthAtts
+                                .where((a) => a['status'] == 'holiday')
+                                .length;
+                            final workingDays = present + holiday;
+                            final perDay = baseSalary > 0 ? baseSalary / 30 : 0;
+                            final attendanceSalary = perDay * workingDays;
+
+                            final monthAdvances = allAdvances
+                                .where(
+                                  (a) =>
+                                      a['driver_id'] == driverId &&
+                                      (a['advance_date'] ?? '').startsWith(_selectedMonth),
+                                )
+                                .toList();
+                            final totalAdvance = monthAdvances.fold(
+                              0.0,
+                              (s, a) =>
+                                  s + (double.tryParse(a['amount']?.toString() ?? '0') ?? 0),
+                            );
+
+                            final finalSalary = attendanceSalary - totalAdvance;
+
+                            final payment = allPayments
+                                .where(
+                                  (p) =>
+                                      p['driverId'] == driverId &&
+                                      p['month'] == _selectedMonth,
+                                )
+                                .toList();
+                            final isPaid =
+                                payment.isNotEmpty && payment.first['isPaid'] == true;
+                            final salaryRecordId = payment.isNotEmpty ? payment.first['id'] : null;
+
+                            return _buildDriverSalaryCard(
+                              driverId: driverId,
+                              driverName: driverName,
+                              baseSalary: baseSalary,
+                              present: present,
+                              absent: absent,
+                              holiday: holiday,
+                              workingDays: workingDays,
+                              attendanceSalary: attendanceSalary,
+                              totalAdvance: totalAdvance,
+                              finalSalary: finalSalary,
+                              isPaid: isPaid,
+                              monthAdvances: monthAdvances,
+                              salaryRecordId: salaryRecordId,
+                            );
+                          }),
+                        ],
+                      ),
+                    );
+                  },
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildMonthSelector() {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          widget.isDriverView ? 'My Salary' : 'Salary Management',
+          style: AppTheme.headlineSmall.copyWith(
+            fontWeight: FontWeight.w700,
+            color: AppTheme.primaryNavy,
+          ),
+        ),
+        PremiumButtons.outlined(
+          label: _selectedMonth,
+          icon: Icons.calendar_month_rounded,
+          onPressed: () async {
+            final picked = await showDatePicker(
+              context: context,
+              initialDate: DateTime.now(),
+              firstDate: DateTime(2024),
+              lastDate: DateTime(2030),
+            );
+            if (picked != null) {
+              setState(
+                () => _selectedMonth = DateFormat('yyyy-MM').format(picked),
+              );
+            }
+          },
+          borderColor: AppTheme.glassBorder,
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDriverSalaryCard({
+    required String driverId,
+    required String driverName,
+    required double baseSalary,
+    required int present,
+    required int absent,
+    required int holiday,
+    required int workingDays,
+    required double attendanceSalary,
+    required double totalAdvance,
+    required double finalSalary,
+    required bool isPaid,
+    required List<Map<String, dynamic>> monthAdvances,
+    required String? salaryRecordId,
+  }) {
+    return AppTheme.glassCard(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(20),
+      borderRadius: 20,
+      blur: 20,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Driver header
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(14),
+                    decoration: BoxDecoration(
+                      gradient: AppTheme.goldGradient,
+                      shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: AppTheme.highlightGold.withValues(alpha: 0.3),
+                          blurRadius: 12,
+                          offset: const Offset(0, 4),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      driverName[0].toUpperCase(),
+                      style: AppTheme.labelLarge.copyWith(
+                        color: AppTheme.primaryNavy,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        driverName,
+                        style: AppTheme.titleLarge.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        'Base: ₹${baseSalary.toStringAsFixed(0)}/month',
+                        style: AppTheme.bodySmall.copyWith(
+                          color: AppTheme.textMuted,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              if (!widget.isDriverView)
+                Column(
+                  children: [
+                    if (!isPaid)
+                      PremiumButtons.primary(
+                        label: 'Mark Paid',
+                        icon: Icons.check_circle_rounded,
+                        isFullWidth: false,
+                        onPressed: salaryRecordId != null
+                        ? () async {
+                          await widget.firebaseService.markSalaryPaid(salaryRecordId);
+                        }
+                        : () {},
+                      )
+                    else
+                      PremiumStatusBadge(
+                        label: 'PAID',
+                        type: StatusType.success,
+                      ),
+                  ],
+                ),
+            ],
+          ),
+          const SizedBox(height: 20),
+
+          // Salary breakdown
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: [
+                  AppTheme.surfaceVariant.withValues(alpha: 0.5),
+                  AppTheme.background.withValues(alpha: 0.8),
+                ],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppTheme.glassBorder, width: 1),
+            ),
+            child: Column(
+              children: [
+                _salaryRow(
+                  'Base Salary',
+                  '₹${baseSalary.toStringAsFixed(0)}',
+                  AppTheme.textMuted,
+                ),
+                _salaryRow(
+                  'Working Days',
+                  '$workingDays / 30',
+                  AppTheme.accentTeal,
+                ),
+                _salaryRow(
+                  'Present: $present  |  Absent: $absent  |  Holiday: $holiday',
+                  '',
+                  AppTheme.textHint,
+                  isDetail: true,
+                ),
+                _salaryRow(
+                  'After Attendance',
+                  '₹${attendanceSalary.toStringAsFixed(0)}',
+                  AppTheme.info,
+                ),
+                _salaryRow(
+                  'Advance Taken',
+                  '- ₹${totalAdvance.toStringAsFixed(0)}',
+                  AppTheme.error,
+                ),
+                const Divider(height: 20, color: AppTheme.glassBorder),
+                _salaryRow(
+                  'Final Salary',
+                  '₹${finalSalary.toStringAsFixed(0)}',
+                  isPaid ? AppTheme.success : AppTheme.primaryNavy,
+                  bold: true,
+                  isLarge: true,
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 16),
+
+          // Advances section
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Text(
+                'Advances This Month',
+                style: AppTheme.labelLarge.copyWith(
+                  color: AppTheme.textSecondary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              if (!widget.isDriverView)
+                PremiumButtons.ghost(
+                  label: 'Add Advance',
+                  icon: Icons.add_rounded,
+                  onPressed: () => _showAdvanceDialog(
+                    driverId: driverId,
+                    driverName: driverName,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          if (monthAdvances.isEmpty)
+            PremiumEmptyState(
+              icon: Icons.account_balance_wallet_outlined,
+              title: 'No advances this month',
+              message: 'Advances will appear here when added',
+            )
+          else
+            ...monthAdvances.map(
+              (adv) => Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: AppTheme.glassCard(
+                  padding: const EdgeInsets.all(14),
+                  borderRadius: 14,
+                  blur: 10,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '• ${adv['reason'] ?? 'No reason'} — ${adv['advance_date']}',
+                          style: AppTheme.bodyMedium.copyWith(
+                            color: AppTheme.textSecondary,
+                          ),
+                        ),
+                      ),
+                      Text(
+                        '₹${adv['amount']}',
+                        style: AppTheme.labelMedium.copyWith(
+                          color: AppTheme.error,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      if (!widget.isDriverView)
+                        IconButton(
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            size: 18,
+                            color: AppTheme.error,
+                          ),
+                          onPressed: () async {
+                            await widget.firebaseService.deleteSalaryAdvance(
+                                adv['id']);
+                          },
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _salaryRow(
+    String label,
+    String value,
+    Color color, {
+    bool bold = false,
+    bool isDetail = false,
+    bool isLarge = false,
+  }) {
     return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 2),
+      padding: const EdgeInsets.symmetric(vertical: 6),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
           Text(
             label,
-            style: TextStyle(
-              fontSize: 12,
-              color: Colors.grey[700],
-              fontWeight: bold ? FontWeight.bold : FontWeight.normal,
+            style: (isLarge ? AppTheme.titleMedium : AppTheme.bodyMedium).copyWith(
+              color: isDetail ? AppTheme.textHint : AppTheme.textSecondary,
+              fontWeight: bold ? FontWeight.w700 : FontWeight.w500,
+              fontSize: isDetail ? 12 : (isLarge ? 16 : 14),
             ),
           ),
           Text(
             value,
-            style: TextStyle(
-              fontSize: 12,
+            style: (isLarge ? AppTheme.titleLarge : AppTheme.bodyLarge).copyWith(
               color: color,
-              fontWeight: FontWeight.bold,
+              fontWeight: FontWeight.w700,
+              fontSize: isLarge ? 20 : 15,
             ),
           ),
         ],

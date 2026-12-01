@@ -1,14 +1,20 @@
 import 'package:flutter/material.dart';
-import '../../services/supabase_service.dart';
+import '../../services/auth_service.dart';
+import '../../services/firebase_service.dart';
+import '../../services/app_theme.dart';
+import '../../widgets/premium_components.dart';
+import '../../widgets/premium_app_bar.dart';
 import 'package:intl/intl.dart';
 
 class BookingOfficesScreen extends StatefulWidget {
-  final SupabaseService supabaseService;
+  final AuthService authService;
+  final FirebaseService firebaseService;
   final bool isDriverView;
   final String? currentDriverId;
   const BookingOfficesScreen({
     super.key,
-    required this.supabaseService,
+    required this.authService,
+    required this.firebaseService,
     this.isDriverView = false,
     this.currentDriverId,
   });
@@ -18,599 +24,104 @@ class BookingOfficesScreen extends StatefulWidget {
 }
 
 class _BookingOfficesScreenState extends State<BookingOfficesScreen>
-    with SingleTickerProviderStateMixin {
+    with TickerProviderStateMixin {
   late TabController _tabCtrl;
+  late AnimationController _fadeController;
 
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 2, vsync: this);
+    _fadeController = AnimationController(
+      duration: const Duration(milliseconds: 600),
+      vsync: this,
+    )..forward();
   }
 
-  void _showManageVehicles(String officeId, String officeName) async {
-    final vehicles = await widget.supabaseService.getVehicles();
-    final drivers = await widget.supabaseService.getProfiles('driver');
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setS) => AlertDialog(
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-          ),
-          title: Text(
-            'Vehicles: $officeName',
-            style: const TextStyle(
-              color: Color(0xFF1A237E),
-              fontWeight: FontWeight.bold,
-              fontSize: 15,
-            ),
-          ),
-          content: SizedBox(
-            width: double.maxFinite,
-            child: StreamBuilder<List<Map<String, dynamic>>>(
-              stream: widget.supabaseService.officeVehicleAssignmentsStream(),
-              builder: (ctx2, snap) {
-                final allAssignments = snap.data ?? [];
-                final assignments = allAssignments
-                    .where(
-                      (a) =>
-                          a['office_id'] == officeId && a['is_active'] == true,
-                    )
-                    .toList();
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (assignments.isEmpty)
-                      Container(
-                        padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.grey.withValues(alpha: 0.05),
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          'No vehicles assigned yet',
-                          style: TextStyle(color: Colors.grey[500]),
-                        ),
-                      )
-                    else
-                      ...assignments.map((a) {
-                        final vMatch = vehicles.where(
-                          (v) => v['id'] == a['vehicle_id'],
-                        );
-                        final dMatch = drivers.where(
-                          (d) => d['id'] == a['driver_id'],
-                        );
-                        final vLabel = vMatch.isNotEmpty
-                            ? '${vMatch.first['car_name']} ${vMatch.first['number_plate']}'
-                            : 'Unknown Vehicle';
-                        final dLabel = dMatch.isNotEmpty
-                            ? dMatch.first['name'] ?? ''
-                            : 'No Driver';
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          child: ListTile(
-                            dense: true,
-                            leading: const Icon(
-                              Icons.directions_car,
-                              color: Color(0xFF1A237E),
-                              size: 20,
-                            ),
-                            title: Text(
-                              vLabel,
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                            subtitle: Text(
-                              dLabel,
-                              style: const TextStyle(fontSize: 11),
-                            ),
-                            trailing: IconButton(
-                              icon: const Icon(
-                                Icons.remove_circle_outline,
-                                color: Colors.red,
-                                size: 18,
-                              ),
-                              onPressed: () async {
-                                await widget.supabaseService
-                                    .deleteOfficeVehicleAssignment(a['id']);
-                              },
-                            ),
-                          ),
-                        );
-                      }),
-                    const Divider(),
-                    _AddAssignmentRow(
-                      vehicles: vehicles,
-                      drivers: drivers,
-                      onAdd: (vId, dId) async {
-                        await widget.supabaseService.addOfficeVehicleAssignment(
-                          officeId: officeId,
-                          vehicleId: vId,
-                          driverId: dId,
-                        );
-                      },
-                    ),
-                  ],
-                );
-              },
-            ),
-          ),
-          actions: [
-            ElevatedButton(
-              onPressed: () => Navigator.pop(ctx),
-              style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF1A237E),
-                foregroundColor: Colors.white,
-              ),
-              child: const Text('Done'),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showAddOffice() async {
-    final vehicles = await widget.supabaseService.getVehicles();
-    final drivers = await widget.supabaseService.getProfiles('driver');
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        final nameCtrl = TextEditingController();
-        final dateCtrl = TextEditingController(
-          text: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-        );
-        final incomeCtrl = TextEditingController();
-        List<String> selectedVehicleIds = [];
-        String? selDriver;
-        return StatefulBuilder(
-          builder: (ctx, setS) => AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            title: const Text(
-              'Add Govt Office',
-              style: TextStyle(
-                color: Color(0xFF1A237E),
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Office Name',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: dateCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Joining Date',
-                      border: OutlineInputBorder(),
-                    ),
-                    readOnly: true,
-                    onTap: () async {
-                      final p = await showDatePicker(
-                        context: ctx,
-                        initialDate: DateTime.now(),
-                        firstDate: DateTime(2024),
-                        lastDate: DateTime(2030),
-                      );
-                      if (p != null) {
-                        dateCtrl.text = DateFormat('yyyy-MM-dd').format(p);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  const Align(
-                    alignment: Alignment.centerLeft,
-                    child: Text(
-                      'Assign Vehicles (multi-select):',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w600,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: vehicles.map((v) {
-                      final vId = v['id'] as String;
-                      final isSelected = selectedVehicleIds.contains(vId);
-                      return FilterChip(
-                        label: Text(
-                          '${v['car_name']} ${v['number_plate']}',
-                          style: const TextStyle(fontSize: 11),
-                        ),
-                        selected: isSelected,
-                        onSelected: (sel) {
-                          setS(() {
-                            if (sel) {
-                              selectedVehicleIds.add(vId);
-                            } else {
-                              selectedVehicleIds.remove(vId);
-                            }
-                          });
-                        },
-                        selectedColor: const Color(
-                          0xFF1A237E,
-                        ).withValues(alpha: 0.2),
-                        visualDensity: VisualDensity.compact,
-                      );
-                    }).toList(),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: selDriver,
-                    decoration: const InputDecoration(
-                      labelText: 'Primary Driver',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: drivers
-                        .map(
-                          (d) => DropdownMenuItem<String>(
-                            value: d['id'] as String,
-                            child: Text(d['name'] ?? ''),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (v) => setS(() => selDriver = v),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: incomeCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Monthly Income (₹)',
-                      border: OutlineInputBorder(),
-                    ),
-                    keyboardType: TextInputType.number,
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  if (nameCtrl.text.isEmpty) return;
-                  await widget.supabaseService.addGovtOffice(
-                    officeName: nameCtrl.text,
-                    joiningDate: dateCtrl.text,
-                    vehicleId: selectedVehicleIds.isNotEmpty
-                        ? selectedVehicleIds.first
-                        : null,
-                    driverId: selDriver,
-                    monthlyIncome: double.tryParse(incomeCtrl.text),
-                  );
-                  // Add multi-vehicle assignments
-                  final offices = await widget.supabaseService.getGovtOffices();
-                  final match = offices.where(
-                    (o) => o['office_name'] == nameCtrl.text,
-                  );
-                  if (match.isNotEmpty) {
-                    for (final vId in selectedVehicleIds) {
-                      await widget.supabaseService.addOfficeVehicleAssignment(
-                        officeId: match.first['id'],
-                        vehicleId: vId,
-                        driverId: selDriver,
-                      );
-                    }
-                  }
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(
-                      content: Text(
-                        'Office added with ${selectedVehicleIds.length} vehicle(s)',
-                      ),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1A237E),
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Save'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showEditOffice(String id, Map<String, dynamic> current) async {
-    final vehicles = await widget.supabaseService.getVehicles();
-    final drivers = await widget.supabaseService.getProfiles('driver');
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        String? selVehicle = current['vehicle_id'];
-        String? selDriver = current['driver_id'];
-        return StatefulBuilder(
-          builder: (ctx, setS) => AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            title: const Text(
-              'Update Office',
-              style: TextStyle(
-                color: Color(0xFF1A237E),
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  initialValue: selVehicle,
-                  decoration: const InputDecoration(
-                    labelText: 'Vehicle',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: vehicles
-                      .map(
-                        (v) => DropdownMenuItem<String>(
-                          value: v['id'] as String,
-                          child: Text('${v['car_name']} ${v['number_plate']}'),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) => setS(() => selVehicle = v),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  initialValue: selDriver,
-                  decoration: const InputDecoration(
-                    labelText: 'Driver',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: drivers
-                      .map(
-                        (d) => DropdownMenuItem<String>(
-                          value: d['id'] as String,
-                          child: Text(d['name'] ?? ''),
-                        ),
-                      )
-                      .toList(),
-                  onChanged: (v) => setS(() => selDriver = v),
-                ),
-              ],
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  await widget.supabaseService.updateGovtOffice(id, {
-                    'vehicle_id': selVehicle,
-                    'driver_id': selDriver,
-                  });
-                  Navigator.pop(ctx);
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1A237E),
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Update'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
-  }
-
-  void _showAddBooking() async {
-    final vehicles = await widget.supabaseService.getVehicles();
-    final drivers = await widget.supabaseService.getProfiles('driver');
-    if (!mounted) return;
-    showDialog(
-      context: context,
-      builder: (ctx) {
-        final nameCtrl = TextEditingController();
-        final destCtrl = TextEditingController();
-        final amtCtrl = TextEditingController();
-        final dateCtrl = TextEditingController(
-          text: DateFormat('yyyy-MM-dd').format(DateTime.now()),
-        );
-        String? selVehicle;
-        String? selDriver;
-        String payStatus = 'pending';
-        return StatefulBuilder(
-          builder: (ctx, setS) => AlertDialog(
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-            ),
-            title: const Text(
-              'Add Booking Trip',
-              style: TextStyle(
-                color: Color(0xFF1A237E),
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: nameCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Customer Name',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: destCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Destination',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: amtCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Amount (₹)',
-                      border: OutlineInputBorder(),
-                    ),
-                    keyboardType: TextInputType.number,
-                  ),
-                  const SizedBox(height: 10),
-                  TextField(
-                    controller: dateCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Trip Date',
-                      border: OutlineInputBorder(),
-                    ),
-                    readOnly: true,
-                    onTap: () async {
-                      final p = await showDatePicker(
-                        context: ctx,
-                        initialDate: DateTime.now(),
-                        firstDate: DateTime(2024),
-                        lastDate: DateTime(2030),
-                      );
-                      if (p != null) {
-                        dateCtrl.text = DateFormat('yyyy-MM-dd').format(p);
-                      }
-                    },
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: selVehicle,
-                    decoration: const InputDecoration(
-                      labelText: 'Vehicle',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: vehicles
-                        .map(
-                          (v) => DropdownMenuItem<String>(
-                            value: v['id'] as String,
-                            child: Text(
-                              '${v['car_name']} ${v['number_plate']}',
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (v) => setS(() => selVehicle = v),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: selDriver,
-                    decoration: const InputDecoration(
-                      labelText: 'Driver',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: drivers
-                        .map(
-                          (d) => DropdownMenuItem<String>(
-                            value: d['id'] as String,
-                            child: Text(d['name'] ?? ''),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: (v) => setS(() => selDriver = v),
-                  ),
-                  const SizedBox(height: 10),
-                  DropdownButtonFormField<String>(
-                    initialValue: payStatus,
-                    decoration: const InputDecoration(
-                      labelText: 'Payment Status',
-                      border: OutlineInputBorder(),
-                    ),
-                    items: const [
-                      DropdownMenuItem(
-                        value: 'pending',
-                        child: Text('Pending'),
-                      ),
-                      DropdownMenuItem(value: 'paid', child: Text('Paid')),
-                    ],
-                    onChanged: (v) => setS(() => payStatus = v ?? 'pending'),
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  if (nameCtrl.text.isEmpty) return;
-                  await widget.supabaseService.addBookingTrip(
-                    customerName: nameCtrl.text,
-                    destination: destCtrl.text,
-                    vehicleId: selVehicle,
-                    driverId: selDriver,
-                    amount: double.tryParse(amtCtrl.text),
-                    paymentStatus: payStatus,
-                    tripDate: dateCtrl.text,
-                  );
-                  Navigator.pop(ctx);
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Booking added'),
-                      backgroundColor: Colors.green,
-                    ),
-                  );
-                },
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF1A237E),
-                  foregroundColor: Colors.white,
-                ),
-                child: const Text('Save'),
-              ),
-            ],
-          ),
-        );
-      },
-    );
+  @override
+  void dispose() {
+    _tabCtrl.dispose();
+    _fadeController.dispose();
+    super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      color: const Color(0xFFF5F5F5),
+    return Scaffold(
+      backgroundColor: AppTheme.background,
+      body: CustomScrollView(
+        slivers: [
+          PremiumSliverAppBar(
+            title: 'Booking Offices',
+            subtitle: 'Government offices & booking trips',
+            authService: widget.authService,
+            gradient: AppTheme.directorGradient,
+            expandedHeight: 120,
+            actions: [
+              if (!widget.isDriverView)
+                Container(
+                  margin: const EdgeInsets.only(right: 16),
+                  child: PremiumButtons.primary(
+                    label: 'Add Office',
+                    icon: Icons.add_rounded,
+                    isFullWidth: false,
+                    onPressed: _showAddOffice,
+                  ),
+                ),
+            ],
+          ),
+          SliverToBoxAdapter(
+            child: FadeTransition(
+              opacity: _fadeController,
+              child: SlideTransition(
+                position: Tween<Offset>(
+                  begin: const Offset(0, 0.1),
+                  end: Offset.zero,
+                ).animate(CurvedAnimation(
+                  parent: _fadeController,
+                  curve: Curves.easeOutCubic,
+                )),
+                child: _buildContent(),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildContent() {
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(20),
       child: Column(
         children: [
+          // Custom Tab Bar
           Container(
-            margin: const EdgeInsets.all(16),
             decoration: BoxDecoration(
-              color: const Color(0xFF1A237E),
-              borderRadius: BorderRadius.circular(10),
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: AppTheme.glassBorder),
             ),
             child: TabBar(
               controller: _tabCtrl,
               indicator: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.2),
-                borderRadius: BorderRadius.circular(10),
+                color: AppTheme.primary,
+                borderRadius: BorderRadius.circular(12),
               ),
               labelColor: Colors.white,
-              unselectedLabelColor: Colors.white70,
+              unselectedLabelColor: AppTheme.textSecondary,
+              labelStyle: AppTheme.labelLarge.copyWith(fontWeight: FontWeight.w700),
+              unselectedLabelStyle: AppTheme.labelLarge.copyWith(fontWeight: FontWeight.w500),
+              indicatorSize: TabBarIndicatorSize.tab,
               tabs: const [
                 Tab(text: 'Govt Offices'),
-                Tab(text: 'Bookings'),
+                Tab(text: 'Booking Trips'),
               ],
             ),
           ),
-          Expanded(
+          const SizedBox(height: 24),
+          SizedBox(
+            height: 600, // Fixed height for TabBarView
             child: TabBarView(
               controller: _tabCtrl,
               children: [_buildOfficesTab(), _buildBookingsTab()],
@@ -621,505 +132,1358 @@ class _BookingOfficesScreenState extends State<BookingOfficesScreen>
     );
   }
 
+  // ========== OFFICES TAB ==========
+
   Widget _buildOfficesTab() {
     return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: widget.supabaseService.govtOfficesStream(),
+      stream: widget.firebaseService.govtOfficesStream(),
       builder: (context, snap) {
         final offices = snap.data ?? [];
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Government Offices',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF1A237E),
-                    ),
+
+        if (offices.isEmpty) {
+          return PremiumEmptyState(
+            icon: Icons.business_outlined,
+            title: 'No government offices added',
+            message: 'Add offices to track income & vehicle assignments',
+            actionLabel: 'Add Office',
+            onAction: _showAddOffice,
+          );
+        }
+
+        return ListView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: offices.length,
+          itemBuilder: (context, index) {
+            final o = offices[index];
+            return TweenAnimationBuilder<double>(
+              duration: Duration(milliseconds: 300 + (index * 50)),
+              tween: Tween(begin: 0, end: 1),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) {
+                return Opacity(
+                  opacity: value,
+                  child: Transform.translate(
+                    offset: Offset(0, 20 * (1 - value)),
+                    child: child,
                   ),
-                  if (!widget.isDriverView)
-                    ElevatedButton.icon(
-                      onPressed: _showAddOffice,
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Add Office'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF1A237E),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (offices.isEmpty)
-                _emptyState('No offices added yet', Icons.business)
-              else
-                ...offices.map(
-                  (o) => Card(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                padding: const EdgeInsets.all(10),
-                                decoration: BoxDecoration(
-                                  color: Colors.purple.withValues(alpha: 0.1),
-                                  borderRadius: BorderRadius.circular(10),
-                                ),
-                                child: const Icon(
-                                  Icons.business,
-                                  color: Colors.purple,
-                                  size: 20,
-                                ),
-                              ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      o['office_name'] ?? '',
-                                      style: const TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    ),
-                                    Text(
-                                      'Joined: ${o['joining_date'] ?? 'N/A'} | Income: ₹${o['monthly_income'] ?? 0}/mo',
-                                      style: TextStyle(
-                                        color: Colors.grey[500],
-                                        fontSize: 11,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              if (!widget.isDriverView)
-                                IconButton(
-                                  icon: const Icon(
-                                    Icons.edit,
-                                    size: 18,
-                                    color: Colors.blue,
-                                  ),
-                                  onPressed: () => _showEditOffice(o['id'], o),
-                                ),
-                              if (!widget.isDriverView)
-                                IconButton(
-                                  icon: const Icon(
-                                    Icons.delete_outline,
-                                    size: 18,
-                                    color: Colors.red,
-                                  ),
-                                  onPressed: () => widget.supabaseService
-                                      .deleteGovtOffice(o['id']),
-                                ),
-                            ],
-                          ),
-                          // Multi-vehicle assignments row
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: StreamBuilder<List<Map<String, dynamic>>>(
-                              stream: widget.supabaseService
-                                  .officeVehicleAssignmentsStream(),
-                              builder: (ctx2, assignSnap) {
-                                final allAssign = assignSnap.data ?? [];
-                                final officeAssignments = allAssign
-                                    .where(
-                                      (a) =>
-                                          a['office_id'] == o['id'] &&
-                                          a['is_active'] == true,
-                                    )
-                                    .toList();
-                                return StreamBuilder<
-                                  List<Map<String, dynamic>>
-                                >(
-                                  stream: widget.supabaseService
-                                      .vehicleStream(),
-                                  builder: (ctx3, vSnap) {
-                                    final allVehicles = vSnap.data ?? [];
-                                    return Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Icon(
-                                              Icons.directions_car,
-                                              size: 14,
-                                              color: Colors.grey[500],
-                                            ),
-                                            const SizedBox(width: 4),
-                                            Text(
-                                              '${officeAssignments.length} vehicle(s) assigned',
-                                              style: TextStyle(
-                                                fontSize: 11,
-                                                color: Colors.grey[600],
-                                              ),
-                                            ),
-                                            const Spacer(),
-                                            if (!widget.isDriverView)
-                                              InkWell(
-                                                onTap: () =>
-                                                    _showManageVehicles(
-                                                      o['id'],
-                                                      o['office_name'] ?? '',
-                                                    ),
-                                                child: Container(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                        horizontal: 8,
-                                                        vertical: 4,
-                                                      ),
-                                                  decoration: BoxDecoration(
-                                                    color: const Color(
-                                                      0xFF1A237E,
-                                                    ).withValues(alpha: 0.1),
-                                                    borderRadius:
-                                                        BorderRadius.circular(
-                                                          6,
-                                                        ),
-                                                  ),
-                                                  child: const Text(
-                                                    'Manage',
-                                                    style: TextStyle(
-                                                      color: Color(0xFF1A237E),
-                                                      fontSize: 11,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                          ],
-                                        ),
-                                        if (officeAssignments.isNotEmpty)
-                                          Padding(
-                                            padding: const EdgeInsets.only(
-                                              top: 4,
-                                            ),
-                                            child: Wrap(
-                                              spacing: 4,
-                                              runSpacing: 4,
-                                              children: officeAssignments.map((
-                                                a,
-                                              ) {
-                                                final vMatch = allVehicles
-                                                    .where(
-                                                      (v) =>
-                                                          v['id'] ==
-                                                          a['vehicle_id'],
-                                                    );
-                                                final label = vMatch.isNotEmpty
-                                                    ? '${vMatch.first['car_name']} ${vMatch.first['number_plate']}'
-                                                    : 'Vehicle';
-                                                return Chip(
-                                                  avatar: const Icon(
-                                                    Icons.directions_car,
-                                                    size: 12,
-                                                    color: Color(0xFF1A237E),
-                                                  ),
-                                                  label: Text(
-                                                    label,
-                                                    style: const TextStyle(
-                                                      fontSize: 10,
-                                                    ),
-                                                  ),
-                                                  visualDensity:
-                                                      VisualDensity.compact,
-                                                  padding: EdgeInsets.zero,
-                                                  materialTapTargetSize:
-                                                      MaterialTapTargetSize
-                                                          .shrinkWrap,
-                                                );
-                                              }).toList(),
-                                            ),
-                                          ),
-                                      ],
-                                    );
-                                  },
-                                );
-                              },
-                            ),
-                          ),
-                          if (!widget.isDriverView)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 8),
-                              child: StreamBuilder<List<Map<String, dynamic>>>(
-                                stream: widget.supabaseService
-                                    .officePaymentsStream(),
-                                builder: (ctx, paySnap) {
-                                  final payments = paySnap.data ?? [];
-                                  final currentMonth = DateFormat(
-                                    'yyyy-MM',
-                                  ).format(DateTime.now());
-                                  final officePayment = payments
-                                      .where(
-                                        (p) =>
-                                            p['office_id'] == o['id'] &&
-                                            p['month'] == currentMonth,
-                                      )
-                                      .toList();
-                                  final isPaid =
-                                      officePayment.isNotEmpty &&
-                                      officePayment.first['is_paid'] == true;
-                                  return Row(
-                                    mainAxisAlignment:
-                                        MainAxisAlignment.spaceBetween,
-                                    children: [
-                                      Text(
-                                        'This month payment:',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          color: Colors.grey[600],
-                                        ),
-                                      ),
-                                      ElevatedButton(
-                                        onPressed: () async {
-                                          try {
-                                            await widget.supabaseService
-                                                .markOfficePayment(
-                                                  officeId: o['id'],
-                                                  month: currentMonth,
-                                                  isPaid: !isPaid,
-                                                  amount: double.tryParse(
-                                                    o['monthly_income']
-                                                            ?.toString() ??
-                                                        '0',
-                                                  ),
-                                                );
-                                            if (ctx.mounted) {
-                                              ScaffoldMessenger.of(
-                                                ctx,
-                                              ).showSnackBar(
-                                                SnackBar(
-                                                  content: Text(
-                                                    !isPaid
-                                                        ? 'Marked as Paid'
-                                                        : 'Marked as Unpaid',
-                                                  ),
-                                                  backgroundColor: Colors.green,
-                                                ),
-                                              );
-                                            }
-                                          } catch (e) {
-                                            if (ctx.mounted) {
-                                              ScaffoldMessenger.of(
-                                                ctx,
-                                              ).showSnackBar(
-                                                SnackBar(
-                                                  content: Text('Error: $e'),
-                                                  backgroundColor: Colors.red,
-                                                ),
-                                              );
-                                            }
-                                          }
-                                        },
-                                        style: ElevatedButton.styleFrom(
-                                          backgroundColor: isPaid
-                                              ? Colors.green
-                                              : Colors.orange,
-                                          foregroundColor: Colors.white,
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 12,
-                                            vertical: 6,
-                                          ),
-                                          minimumSize: Size.zero,
-                                        ),
-                                        child: Text(
-                                          isPaid ? 'PAID ✓' : 'Mark Paid',
-                                          style: const TextStyle(fontSize: 11),
-                                        ),
-                                      ),
-                                    ],
-                                  );
-                                },
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+                );
+              },
+              child: _buildOfficeCard(o),
+            );
+          },
         );
       },
     );
   }
 
+  Widget _buildOfficeCard(Map<String, dynamic> o) {
+    return AppTheme.glassCard(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(20),
+      borderRadius: 20,
+      blur: 15,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: AppTheme.accent.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(Icons.business_rounded, color: AppTheme.accent, size: 24),
+              ),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      o['office_name']?.toString() ?? 'Unnamed Office',
+                      style: AppTheme.titleMedium.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: AppTheme.textPrimary,
+                      ),
+                    ),
+                    Text(
+                      'Joined: ${o['joining_date'] ?? 'N/A'} • Income: ₹${o['monthly_income'] ?? 0}/mo',
+                      style: AppTheme.bodySmall.copyWith(color: AppTheme.textMuted),
+                    ),
+                  ],
+                ),
+              ),
+              if (!widget.isDriverView)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    IconButton(
+                      icon: Icon(Icons.settings_rounded, color: AppTheme.primary, size: 22),
+                      onPressed: () => _showManageVehicles(o['id'] as String, o['office_name']?.toString() ?? ''),
+                      tooltip: 'Manage Vehicles',
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.edit_rounded, color: AppTheme.info, size: 22),
+                      onPressed: () => _showEditOffice(o['id'] as String, o),
+                      tooltip: 'Edit Office',
+                    ),
+                    IconButton(
+                      icon: Icon(Icons.delete_outline_rounded, color: AppTheme.error, size: 22),
+                      onPressed: () => _confirmDeleteOffice(o['id'] as String),
+                      tooltip: 'Delete Office',
+                    ),
+                  ],
+                ),
+            ],
+          ),
+
+          // Vehicle Assignments
+          _buildOfficeVehicleAssignments(o['id'] as String),
+
+          // Payment Status
+          if (!widget.isDriverView) _buildOfficePaymentStatus(o),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOfficeVehicleAssignments(String officeId) {
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: widget.firebaseService.officeVehicleAssignmentsStream(),
+      builder: (context, assignSnap) {
+        final allAssign = assignSnap.data ?? [];
+        final officeAssignments = allAssign
+            .where((a) => a['office_id'] == officeId && a['is_active'] == true)
+            .toList();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (officeAssignments.isNotEmpty) ...[
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Icon(Icons.directions_car_rounded, size: 16, color: AppTheme.textSecondary),
+                  const SizedBox(width: 6),
+                  Text(
+                    '${officeAssignments.length} vehicle(s) assigned',
+                    style: AppTheme.labelSmall.copyWith(color: AppTheme.textSecondary),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              StreamBuilder<List<Map<String, dynamic>>>(
+                stream: widget.firebaseService.vehiclesStream(),
+                builder: (context, vSnap) {
+                  final allVehicles = vSnap.data ?? [];
+                  return Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: officeAssignments.map((a) {
+                      final vMatch = allVehicles.where((v) => v['id'] == a['vehicle_id']);
+                      final label = vMatch.isNotEmpty
+                          ? '${vMatch.first['car_name']} ${vMatch.first['number_plate']}'
+                          : 'Vehicle';
+                      return PremiumChip(
+                        label: label,
+                        icon: Icons.directions_car_rounded,
+                        selectedColor: AppTheme.primary,
+                        isSelected: false,
+                        onTap: !widget.isDriverView
+                            ? () async {
+                                await widget.firebaseService.deleteOfficeVehicleAssignment(a['id']);
+                                if (mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Vehicle unassigned', style: AppTheme.bodyMedium.copyWith(color: Colors.white)),
+                                      backgroundColor: AppTheme.success,
+                                      behavior: SnackBarBehavior.floating,
+                                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                    ),
+                                  );
+                                }
+                              }
+                            : null,
+                      );
+                    }).toList(),
+                  );
+                },
+              ),
+            ] else ...[
+              const SizedBox(height: 16),
+              PremiumButtons.outlined(
+                label: 'Assign Vehicles',
+                icon: Icons.add_rounded,
+                isFullWidth: false,
+                onPressed: () => _showManageVehicles(officeId, ''),
+                borderColor: AppTheme.primary,
+              ),
+            ],
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _buildOfficePaymentStatus(Map<String, dynamic> o) {
+    final currentMonth = DateFormat('yyyy-MM').format(DateTime.now());
+
+    return StreamBuilder<List<Map<String, dynamic>>>(
+      stream: widget.firebaseService.officePaymentsStream(),
+      builder: (context, paySnap) {
+        final payments = paySnap.data ?? [];
+        final officePayment = payments
+            .where((p) => p['office_id'] == o['id'] && p['month'] == currentMonth)
+            .toList();
+        final isPaid = officePayment.isNotEmpty && officePayment.first['is_paid'] == true;
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 16),
+            const Divider(color: AppTheme.glassBorder, height: 1),
+            const SizedBox(height: 16),
+            Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                Text(
+                  'This month payment:',
+                  style: AppTheme.bodySmall.copyWith(color: AppTheme.textSecondary),
+                ),
+                PremiumButtons.primary(
+                  label: isPaid ? 'PAID ✓' : 'Mark Paid',
+                  icon: isPaid ? Icons.check_circle_rounded : Icons.payment_rounded,
+                  isFullWidth: false,
+                  onPressed: () async {
+                    try {
+                      await widget.firebaseService.markOfficePayment(
+                        officeId: o['id'] as String,
+                        month: currentMonth,
+                        isPaid: !isPaid,
+                        amount: double.tryParse(o['monthly_income']?.toString() ?? '0') ?? 0,
+                      );
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              !isPaid ? 'Marked as Paid' : 'Marked as Unpaid',
+                              style: AppTheme.bodyMedium.copyWith(color: Colors.white),
+                            ),
+                            backgroundColor: AppTheme.success,
+                            behavior: SnackBarBehavior.floating,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        );
+                      }
+                    } catch (e) {
+                      if (mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text('Error: $e', style: AppTheme.bodyMedium.copyWith(color: Colors.white)),
+                            backgroundColor: AppTheme.error,
+                            behavior: SnackBarBehavior.floating,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                          ),
+                        );
+                      }
+                    }
+                  },
+                ),
+              ],
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  // ========== BOOKINGS TAB ==========
+
   Widget _buildBookingsTab() {
     return StreamBuilder<List<Map<String, dynamic>>>(
-      stream: widget.supabaseService.bookingTripsStream(),
+      stream: widget.firebaseService.bookingTripsStream(),
       builder: (context, snap) {
         var trips = snap.data ?? [];
+
         if (widget.isDriverView && widget.currentDriverId != null) {
           trips = trips
               .where((t) => t['driver_id'] == widget.currentDriverId)
               .toList();
         }
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  const Text(
-                    'Booking Trips',
-                    style: TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF1A237E),
-                    ),
+
+        // Sort by trip_date descending
+        trips.sort((a, b) => (b['trip_date'] ?? '').compareTo(a['trip_date'] ?? ''));
+
+        if (trips.isEmpty) {
+          return PremiumEmptyState(
+            icon: Icons.bookmark_outline_rounded,
+            title: widget.isDriverView ? 'No bookings assigned' : 'No booking trips created',
+            message: widget.isDriverView
+                ? 'Your assigned booking trips will appear here'
+                : 'Create booking trips to track customer assignments',
+            actionLabel: !widget.isDriverView ? 'Add Booking' : null,
+            onAction: !widget.isDriverView ? _showAddBooking : null,
+          );
+        }
+
+        return ListView.builder(
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          itemCount: trips.length,
+          itemBuilder: (context, index) {
+            final t = trips[index];
+            return TweenAnimationBuilder<double>(
+              duration: Duration(milliseconds: 300 + (index * 50)),
+              tween: Tween(begin: 0, end: 1),
+              curve: Curves.easeOutCubic,
+              builder: (context, value, child) {
+                return Opacity(
+                  opacity: value,
+                  child: Transform.translate(
+                    offset: Offset(0, 20 * (1 - value)),
+                    child: child,
                   ),
-                  if (!widget.isDriverView)
-                    ElevatedButton.icon(
-                      onPressed: _showAddBooking,
-                      icon: const Icon(Icons.add, size: 18),
-                      label: const Text('Add Booking'),
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: const Color(0xFF1A237E),
-                        foregroundColor: Colors.white,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              if (trips.isEmpty)
-                _emptyState('No bookings yet', Icons.bookmark_outline)
-              else
-                ...trips.map(
-                  (t) => Card(
-                    margin: const EdgeInsets.only(bottom: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Padding(
-                      padding: const EdgeInsets.all(14),
-                      child: Row(
-                        children: [
-                          Container(
-                            padding: const EdgeInsets.all(10),
-                            decoration: BoxDecoration(
-                              color:
-                                  (t['payment_status'] == 'paid'
-                                          ? Colors.green
-                                          : Colors.orange)
-                                      .withValues(alpha: 0.1),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Icon(
-                              Icons.bookmark,
-                              color: t['payment_status'] == 'paid'
-                                  ? Colors.green
-                                  : Colors.orange,
-                              size: 20,
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  t['customer_name'] ?? '',
-                                  style: const TextStyle(
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 14,
-                                  ),
-                                ),
-                                Text(
-                                  'To: ${t['destination'] ?? 'N/A'}',
-                                  style: TextStyle(
-                                    color: Colors.grey[600],
-                                    fontSize: 12,
-                                  ),
-                                ),
-                                Text(
-                                  '₹${t['amount'] ?? 0}',
-                                  style: const TextStyle(
-                                    color: Color(0xFF1A237E),
-                                    fontWeight: FontWeight.bold,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 4,
-                            ),
-                            decoration: BoxDecoration(
-                              color: t['payment_status'] == 'paid'
-                                  ? Colors.green
-                                  : Colors.orange,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            child: Text(
-                              t['payment_status']?.toUpperCase() ?? 'PENDING',
-                              style: const TextStyle(
-                                color: Colors.white,
-                                fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-                          ),
-                          if (!widget.isDriverView)
-                            IconButton(
-                              icon: const Icon(
-                                Icons.delete_outline,
-                                size: 18,
-                                color: Colors.red,
-                              ),
-                              onPressed: () => widget.supabaseService
-                                  .deleteBookingTrip(t['id']),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-            ],
-          ),
+                );
+              },
+              child: _buildBookingCard(t),
+            );
+          },
         );
       },
     );
   }
 
-  Widget _emptyState(String msg, IconData icon) {
+  Widget _buildBookingCard(Map<String, dynamic> t) {
+    final paymentStatus = t['payment_status']?.toString() ?? 'pending';
+    final statusColor = paymentStatus == 'paid' ? AppTheme.success : AppTheme.warning;
+
+    return AppTheme.glassCard(
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(20),
+      borderRadius: 20,
+      blur: 15,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Header
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: statusColor.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Icon(Icons.bookmark_rounded, color: statusColor, size: 20),
+                  ),
+                  const SizedBox(width: 12),
+                  Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        t['customer_name']?.toString() ?? 'Unknown Customer',
+                        style: AppTheme.titleMedium.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.textPrimary,
+                        ),
+                      ),
+                      Text(
+                        'To: ${t['destination'] ?? 'N/A'}',
+                        style: AppTheme.bodySmall.copyWith(color: AppTheme.textMuted),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: 0.15),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  paymentStatus.toUpperCase(),
+                  style: AppTheme.labelSmall.copyWith(
+                    color: statusColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 16),
+
+          // Details
+          Row(
+            children: [
+              Expanded(
+                child: _bookingDetail(
+                  Icons.currency_rupee_rounded,
+                  'Amount',
+                  '₹${t['amount'] ?? 0}',
+                  AppTheme.success,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: _bookingDetail(
+                  Icons.calendar_today_rounded,
+                  'Trip Date',
+                  t['trip_date']?.toString() ?? 'N/A',
+                  AppTheme.info,
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 16),
+
+          // Actions
+          if (!widget.isDriverView)
+            Row(
+              children: [
+                Expanded(
+                  child: PremiumButtons.outlined(
+                    label: 'Edit',
+                    icon: Icons.edit_rounded,
+                    isFullWidth: true,
+                    onPressed: () => _showEditBooking(t),
+                    borderColor: AppTheme.primary,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: PremiumButtons.destructive(
+                    label: 'Delete',
+                    icon: Icons.delete_rounded,
+                    isFullWidth: true,
+                    onPressed: () => _confirmDeleteBooking(t['id'] as String),
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _bookingDetail(IconData icon, String label, String value, Color color) {
     return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.all(32),
+      padding: const EdgeInsets.all(16),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: Colors.grey.shade200),
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: color.withValues(alpha: 0.2)),
       ),
       child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Icon(icon, size: 40, color: Colors.grey[400]),
-          const SizedBox(height: 8),
-          Text(msg, style: TextStyle(color: Colors.grey[500])),
+          Row(
+            children: [
+              Icon(icon, size: 16, color: color),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: AppTheme.labelSmall.copyWith(
+                  color: color,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Text(
+            value,
+            style: AppTheme.bodyMedium.copyWith(
+              fontWeight: FontWeight.w600,
+              color: AppTheme.textPrimary,
+            ),
+          ),
         ],
+      ),
+    );
+  }
+
+  // ========== DIALOGS ==========
+
+  Future<void> _showAddOffice() async {
+    final vehicles = await widget.firebaseService.getVehiclesRaw();
+    final drivers = await widget.firebaseService.getProfilesRaw('driver');
+    if (!mounted) return;
+
+    final nameCtrl = TextEditingController();
+    final dateCtrl = TextEditingController(
+      text: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+    );
+    final incomeCtrl = TextEditingController();
+    List<String> selectedVehicleIds = [];
+    String? selDriver;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Dialog(
+          backgroundColor: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: AppTheme.elevatedShadows,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Add Government Office',
+                        style: AppTheme.titleLarge.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color: AppTheme.primaryNavy,
+                        ),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.close_rounded, color: AppTheme.textMuted),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  PremiumTextField(
+                    controller: nameCtrl,
+                    label: 'Office Name *',
+                    prefixIcon: Icons.business_rounded,
+                  ),
+                  const SizedBox(height: 16),
+
+                  PremiumTextField(
+                    controller: dateCtrl,
+                    label: 'Joining Date',
+                    prefixIcon: Icons.calendar_today_rounded,
+                    readOnly: true,
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: DateTime.now(),
+                        firstDate: DateTime(2024),
+                        lastDate: DateTime(2030),
+                      );
+                      if (picked != null && mounted) {
+                        dateCtrl.text = DateFormat('yyyy-MM-dd').format(picked);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  Text('Assign Vehicles (multi-select)', style: AppTheme.labelMedium.copyWith(color: AppTheme.textPrimary, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 10),
+
+                  if (vehicles.isEmpty)
+                    PremiumTextField(
+                      controller: TextEditingController(),
+                      label: 'No vehicles available',
+                      prefixIcon: Icons.info_outline_rounded,
+                      readOnly: true,
+                      enabled: false,
+                    )
+                  else
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: vehicles.map((v) {
+                        final vId = v['id'] as String;
+                        final isSelected = selectedVehicleIds.contains(vId);
+                        return FilterChip(
+                          label: Text(
+                            '${v['car_name']} ${v['number_plate']}',
+                            style: AppTheme.labelSmall.copyWith(
+                              color: isSelected ? Colors.white : AppTheme.textPrimary,
+                              fontWeight: FontWeight.w500,
+                            ),
+                          ),
+                          selected: isSelected,
+                          onSelected: (sel) {
+                            setS(() {
+                              if (sel) selectedVehicleIds.add(vId);
+                              else selectedVehicleIds.remove(vId);
+                            });
+                          },
+                          selectedColor: AppTheme.primary,
+                          backgroundColor: AppTheme.surface,
+                          side: BorderSide(color: AppTheme.glassBorder),
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
+                        );
+                      }).toList(),
+                    ),
+
+                  const SizedBox(height: 16),
+
+                  PremiumTextField(
+                    label: 'Primary Driver (optional)',
+                    prefixIcon: Icons.person_outline_rounded,
+                    readOnly: true,
+                    controller: TextEditingController(
+                      text: selDriver != null
+                          ? drivers.firstWhere((d) => d['id'] == selDriver)['name']
+                          : '',
+                    ),
+                    onTap: () async {
+                      final picked = await _showPicker(
+                        context,
+                        'Select Primary Driver',
+                        drivers.map((d) => d['name'].toString()).toList(),
+                      );
+                      if (picked != null) {
+                        final match = drivers.firstWhere((d) => d['name'] == picked);
+                        setS(() => selDriver = match['id'] as String);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  PremiumTextField(
+                    controller: incomeCtrl,
+                    label: 'Monthly Income (₹)',
+                    prefixIcon: Icons.attach_money_rounded,
+                    keyboardType: TextInputType.number,
+                  ),
+
+                  const SizedBox(height: 24),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: PremiumButtons.ghost(
+                          label: 'Cancel',
+                          icon: Icons.close_rounded,
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: PremiumButtons.primary(
+                          label: 'Save Office',
+                          icon: Icons.save_rounded,
+                          onPressed: () async {
+                            if (nameCtrl.text.trim().isEmpty) return;
+                            await widget.firebaseService.addGovtOffice({
+                              'office_name': nameCtrl.text.trim(),
+                              'joining_date': dateCtrl.text.trim(),
+                              'vehicle_id': selectedVehicleIds.isNotEmpty ? selectedVehicleIds.first : null,
+                              'driver_id': selDriver,
+                              'monthly_income': double.tryParse(incomeCtrl.text.trim()) ?? 0,
+                              'created_at': DateTime.now().toIso8601String(),
+                            });
+                            // Add multi-vehicle assignments
+                            final offices = await widget.firebaseService.getGovtOffices();
+                            final match = offices.where((o) => o['office_name'] == nameCtrl.text.trim());
+                            if (match.isNotEmpty) {
+                              for (final vId in selectedVehicleIds) {
+                                await widget.firebaseService.addOfficeVehicleAssignment(
+                                  officeId: match.first['id'],
+                                  vehicleId: vId,
+                                  driverId: selDriver,
+                                );
+                              }
+                            }
+                            if (mounted) {
+                              Navigator.pop(ctx);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    'Office added with ${selectedVehicleIds.length} vehicle(s)',
+                                    style: AppTheme.bodyMedium.copyWith(color: Colors.white),
+                                  ),
+                                  backgroundColor: AppTheme.success,
+                                  behavior: SnackBarBehavior.floating,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showEditOffice(String id, Map<String, dynamic> current) async {
+    final vehicles = await widget.firebaseService.getVehiclesRaw();
+    final drivers = await widget.firebaseService.getProfilesRaw('driver');
+    if (!mounted) return;
+
+    String? selVehicle = current['vehicle_id'];
+    String? selDriver = current['driver_id'];
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Dialog(
+          backgroundColor: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: AppTheme.elevatedShadows,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text('Update Office', style: AppTheme.titleLarge.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryNavy)),
+                    IconButton(icon: Icon(Icons.close_rounded, color: AppTheme.textMuted), onPressed: () => Navigator.pop(ctx)),
+                  ],
+                ),
+                const SizedBox(height: 20),
+
+                PremiumTextField(
+                  label: 'Vehicle',
+                  prefixIcon: Icons.directions_car_rounded,
+                  readOnly: true,
+                  controller: TextEditingController(
+                    text: selVehicle != null
+                        ? vehicles.firstWhere((v) => v['id'] == selVehicle)['car_name'] +
+                            ' - ' +
+                            vehicles.firstWhere((v) => v['id'] == selVehicle)['number_plate']
+                        : '',
+                  ),
+                  onTap: () async {
+                    final picked = await _showPicker(
+                      context,
+                      'Select Vehicle',
+                      vehicles.map((v) => '${v['car_name']} - ${v['number_plate']}').toList(),
+                    );
+                    if (picked != null) {
+                      final match = vehicles.firstWhere((v) => '${v['car_name']} - ${v['number_plate']}' == picked);
+                      setS(() => selVehicle = match['id'] as String);
+                    }
+                  },
+                ),
+                const SizedBox(height: 16),
+
+                PremiumTextField(
+                  label: 'Driver (optional)',
+                  prefixIcon: Icons.person_outline_rounded,
+                  readOnly: true,
+                  controller: TextEditingController(
+                    text: selDriver != null
+                        ? drivers.firstWhere((d) => d['id'] == selDriver)['name']
+                        : '',
+                  ),
+                  onTap: () async {
+                    final picked = await _showPicker(
+                      context,
+                      'Select Driver',
+                      drivers.map((d) => d['name'].toString()).toList(),
+                    );
+                    if (picked != null) {
+                      final match = drivers.firstWhere((d) => d['name'] == picked);
+                      setS(() => selDriver = match['id'] as String);
+                    }
+                  },
+                ),
+
+                const SizedBox(height: 24),
+                Row(
+                  children: [
+                    Expanded(
+                      child: PremiumButtons.ghost(
+                        label: 'Cancel',
+                        icon: Icons.close_rounded,
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: PremiumButtons.primary(
+                        label: 'Update',
+                        icon: Icons.save_rounded,
+                        onPressed: () async {
+                          await widget.firebaseService.updateGovtOffice(id, {
+                            'vehicle_id': selVehicle,
+                            'driver_id': selDriver,
+                          });
+                          if (mounted) Navigator.pop(ctx);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showManageVehicles(String officeId, String officeName) async {
+    final vehicles = await widget.firebaseService.getVehiclesRaw();
+    final drivers = await widget.firebaseService.getProfilesRaw('driver');
+    if (!mounted) return;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Dialog(
+          backgroundColor: Colors.transparent,
+          child: Container(
+            constraints: const BoxConstraints(maxWidth: 400, maxHeight: 500),
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: AppTheme.elevatedShadows,
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Text(
+                      'Vehicles: ${officeName.isNotEmpty ? officeName : 'Office'}',
+                      style: AppTheme.titleLarge.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryNavy),
+                    ),
+                    IconButton(icon: Icon(Icons.close_rounded, color: AppTheme.textMuted), onPressed: () => Navigator.pop(ctx)),
+                  ],
+                ),
+                const SizedBox(height: 16),
+
+                Expanded(
+                  child: StreamBuilder<List<Map<String, dynamic>>>(
+                    stream: widget.firebaseService.officeVehicleAssignmentsStream(),
+                    builder: (context, snap) {
+                      final allAssignments = snap.data ?? [];
+                      final assignments = allAssignments
+                          .where((a) => a['office_id'] == officeId && a['is_active'] == true)
+                          .toList();
+
+                      return Column(
+                        children: [
+                          if (assignments.isEmpty)
+                            Expanded(
+                              child: PremiumEmptyState(
+                                icon: Icons.directions_car_outlined,
+                                title: 'No vehicles assigned',
+                                message: 'Add vehicle assignments below',
+                              ),
+                            )
+                          else
+                            Flexible(
+                              child: ListView.builder(
+                                itemCount: assignments.length,
+                                itemBuilder: (context, index) {
+                                  final a = assignments[index];
+                                  final vMatch = vehicles.where((v) => v['id'] == a['vehicle_id']);
+                                  final dMatch = drivers.where((d) => d['id'] == a['driver_id']);
+                                  final vLabel = vMatch.isNotEmpty
+                                      ? '${vMatch.first['car_name']} ${vMatch.first['number_plate']}'
+                                      : 'Unknown Vehicle';
+                                  final dLabel = dMatch.isNotEmpty
+                                      ? dMatch.first['name'] ?? ''
+                                      : 'No Driver';
+
+                                  return AppTheme.glassCard(
+                                    margin: const EdgeInsets.only(bottom: 8),
+                                    padding: const EdgeInsets.all(12),
+                                    borderRadius: 12,
+                                    blur: 10,
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(
+                                            color: AppTheme.primary.withValues(alpha: 0.15),
+                                            borderRadius: BorderRadius.circular(10),
+                                          ),
+                                          child: Icon(Icons.directions_car_rounded, color: AppTheme.primary, size: 20),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Text(vLabel, style: AppTheme.bodyMedium.copyWith(fontWeight: FontWeight.w600)),
+                                              Text(dLabel, style: AppTheme.bodySmall.copyWith(color: AppTheme.textMuted)),
+                                            ],
+                                          ),
+                                        ),
+                                        IconButton(
+                                          icon: Icon(Icons.remove_circle_outline_rounded, color: AppTheme.error, size: 20),
+                                          onPressed: () async {
+                                            await widget.firebaseService.deleteOfficeVehicleAssignment(a['id']);
+                                            if (mounted) {
+                                              ScaffoldMessenger.of(context).showSnackBar(
+                                                SnackBar(
+                                                  content: Text('Vehicle unassigned', style: AppTheme.bodyMedium.copyWith(color: Colors.white)),
+                                                  backgroundColor: AppTheme.success,
+                                                  behavior: SnackBarBehavior.floating,
+                                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                                ),
+                                              );
+                                            }
+                                          },
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+
+                          if (!widget.isDriverView) ...[
+                            const Divider(color: AppTheme.glassBorder, height: 24),
+                            _AddAssignmentRow(
+                              vehicles: vehicles,
+                              drivers: drivers,
+                              onAdd: (vId, dId) async {
+                                await widget.firebaseService.addOfficeVehicleAssignment(
+                                  officeId: officeId,
+                                  vehicleId: vId,
+                                  driverId: dId,
+                                );
+                              },
+                            ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
+                ),
+
+                const SizedBox(height: 16),
+                PremiumButtons.primary(
+                  label: 'Done',
+                  icon: Icons.check_rounded,
+                  isFullWidth: true,
+                  onPressed: () => Navigator.pop(ctx),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAddBooking() async {
+    final vehicles = await widget.firebaseService.getVehiclesRaw();
+    final drivers = await widget.firebaseService.getProfilesRaw('driver');
+    if (!mounted) return;
+
+    final nameCtrl = TextEditingController();
+    final destCtrl = TextEditingController();
+    final amtCtrl = TextEditingController();
+    final dateCtrl = TextEditingController(
+      text: DateFormat('yyyy-MM-dd').format(DateTime.now()),
+    );
+    String? selVehicle;
+    String? selDriver;
+    String payStatus = 'pending';
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Dialog(
+          backgroundColor: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: AppTheme.elevatedShadows,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Add Booking Trip', style: AppTheme.titleLarge.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryNavy)),
+                      IconButton(icon: Icon(Icons.close_rounded, color: AppTheme.textMuted), onPressed: () => Navigator.pop(ctx)),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  PremiumTextField(controller: nameCtrl, label: 'Customer Name *', prefixIcon: Icons.person_outline_rounded),
+                  const SizedBox(height: 16),
+                  PremiumTextField(controller: destCtrl, label: 'Destination', prefixIcon: Icons.flag_rounded),
+                  const SizedBox(height: 16),
+                  PremiumTextField(controller: amtCtrl, label: 'Amount (₹)', prefixIcon: Icons.currency_rupee_rounded, keyboardType: TextInputType.number),
+                  const SizedBox(height: 16),
+                  PremiumTextField(
+                    controller: dateCtrl,
+                    label: 'Trip Date',
+                    prefixIcon: Icons.calendar_today_rounded,
+                    readOnly: true,
+                    onTap: () async {
+                      final picked = await showDatePicker(context: context, initialDate: DateTime.now(), firstDate: DateTime(2024), lastDate: DateTime(2030));
+                      if (picked != null && mounted) dateCtrl.text = DateFormat('yyyy-MM-dd').format(picked);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  PremiumTextField(
+                    label: 'Vehicle',
+                    prefixIcon: Icons.directions_car_rounded,
+                    readOnly: true,
+                    controller: TextEditingController(
+                      text: selVehicle != null
+                          ? vehicles.firstWhere((v) => v['id'] == selVehicle)['car_name'] + ' - ' + vehicles.firstWhere((v) => v['id'] == selVehicle)['number_plate']
+                          : '',
+                    ),
+                    onTap: () async {
+                      final picked = await _showPicker(context, 'Select Vehicle', vehicles.map((v) => '${v['car_name']} - ${v['number_plate']}').toList());
+                      if (picked != null) {
+                        final match = vehicles.firstWhere((v) => '${v['car_name']} - ${v['number_plate']}' == picked);
+                        setS(() => selVehicle = match['id'] as String);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  PremiumTextField(
+                    label: 'Driver (optional)',
+                    prefixIcon: Icons.person_outline_rounded,
+                    readOnly: true,
+                    controller: TextEditingController(
+                      text: selDriver != null
+                          ? drivers.firstWhere((d) => d['id'] == selDriver)['name']
+                          : '',
+                    ),
+                    onTap: () async {
+                      final picked = await _showPicker(context, 'Select Driver', drivers.map((d) => d['name'].toString()).toList());
+                      if (picked != null) {
+                        final match = drivers.firstWhere((d) => d['name'] == picked);
+                        setS(() => selDriver = match['id'] as String);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  PremiumSegmentedControl<String>(
+                    selected: payStatus,
+                    options: const [
+                      'pending',
+                      'paid',
+                    ],
+                    labelBuilder: (v) => v == 'pending' ? 'Pending' : 'Paid',
+                    iconBuilder: (v) => v == 'pending'
+                        ? Icons.hourglass_empty_rounded
+                        : Icons.check_circle_rounded,
+                    onChanged: (v) => setS(() => payStatus = v),
+                  ),
+
+                  const SizedBox(height: 24),
+                  Row(
+                    children: [
+                      Expanded(child: PremiumButtons.ghost(label: 'Cancel', icon: Icons.close_rounded, onPressed: () => Navigator.pop(ctx))),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: PremiumButtons.primary(
+                          label: 'Save Booking',
+                          icon: Icons.save_rounded,
+                          onPressed: () async {
+                            if (nameCtrl.text.trim().isEmpty) return;
+                            await widget.firebaseService.addBookingTrip({
+                              'customer_name': nameCtrl.text.trim(),
+                              'destination': destCtrl.text.trim(),
+                              'vehicle_id': selVehicle,
+                              'driver_id': selDriver,
+                              'amount': double.tryParse(amtCtrl.text.trim()) ?? 0,
+                              'payment_status': payStatus,
+                              'trip_date': dateCtrl.text.trim(),
+                              'created_at': DateTime.now().toIso8601String(),
+                            });
+                            if (mounted) {
+                              Navigator.pop(ctx);
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text('Booking added successfully', style: AppTheme.bodyMedium.copyWith(color: Colors.white)),
+                                  backgroundColor: AppTheme.success,
+                                  behavior: SnackBarBehavior.floating,
+                                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                                ),
+                              );
+                            }
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showEditBooking(Map<String, dynamic> trip) async {
+    final vehicles = await widget.firebaseService.getVehiclesRaw();
+    final drivers = await widget.firebaseService.getProfilesRaw('driver');
+    if (!mounted) return;
+
+    final nameCtrl = TextEditingController(text: trip['customer_name'] ?? '');
+    final destCtrl = TextEditingController(text: trip['destination'] ?? '');
+    final amtCtrl = TextEditingController(text: (trip['amount'] ?? 0).toString());
+    final dateCtrl = TextEditingController(text: trip['trip_date'] ?? '');
+    String? selVehicle = trip['vehicle_id'];
+    String? selDriver = trip['driver_id'];
+    String payStatus = trip['payment_status'] ?? 'pending';
+
+    await showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Dialog(
+          backgroundColor: Colors.transparent,
+          child: Container(
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              color: AppTheme.surface,
+              borderRadius: BorderRadius.circular(24),
+              boxShadow: AppTheme.elevatedShadows,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text('Edit Booking', style: AppTheme.titleLarge.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryNavy)),
+                      IconButton(icon: Icon(Icons.close_rounded, color: AppTheme.textMuted), onPressed: () => Navigator.pop(ctx)),
+                    ],
+                  ),
+                  const SizedBox(height: 20),
+
+                  PremiumTextField(controller: nameCtrl, label: 'Customer Name', prefixIcon: Icons.person_outline_rounded),
+                  const SizedBox(height: 16),
+                  PremiumTextField(controller: destCtrl, label: 'Destination', prefixIcon: Icons.flag_rounded),
+                  const SizedBox(height: 16),
+                  PremiumTextField(controller: amtCtrl, label: 'Amount (₹)', prefixIcon: Icons.currency_rupee_rounded, keyboardType: TextInputType.number),
+                  const SizedBox(height: 16),
+                  PremiumTextField(
+                    controller: dateCtrl,
+                    label: 'Trip Date',
+                    prefixIcon: Icons.calendar_today_rounded,
+                    readOnly: true,
+                    onTap: () async {
+                      final picked = await showDatePicker(context: context, initialDate: DateTime.now(), firstDate: DateTime(2024), lastDate: DateTime(2030));
+                      if (picked != null && mounted) dateCtrl.text = DateFormat('yyyy-MM-dd').format(picked);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  PremiumTextField(
+                    label: 'Vehicle',
+                    prefixIcon: Icons.directions_car_rounded,
+                    readOnly: true,
+                    controller: TextEditingController(
+                      text: selVehicle != null
+                          ? vehicles.firstWhere((v) => v['id'] == selVehicle)['car_name'] + ' - ' + vehicles.firstWhere((v) => v['id'] == selVehicle)['number_plate']
+                          : '',
+                    ),
+                    onTap: () async {
+                      final picked = await _showPicker(context, 'Select Vehicle', vehicles.map((v) => '${v['car_name']} - ${v['number_plate']}').toList());
+                      if (picked != null) {
+                        final match = vehicles.firstWhere((v) => '${v['car_name']} - ${v['number_plate']}' == picked);
+                        setS(() => selVehicle = match['id'] as String);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  PremiumTextField(
+                    label: 'Driver (optional)',
+                    prefixIcon: Icons.person_outline_rounded,
+                    readOnly: true,
+                    controller: TextEditingController(
+                      text: selDriver != null
+                          ? drivers.firstWhere((d) => d['id'] == selDriver)['name']
+                          : '',
+                    ),
+                    onTap: () async {
+                      final picked = await _showPicker(context, 'Select Driver', drivers.map((d) => d['name'].toString()).toList());
+                      if (picked != null) {
+                        final match = drivers.firstWhere((d) => d['name'] == picked);
+                        setS(() => selDriver = match['id'] as String);
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 16),
+
+                  PremiumSegmentedControl<String>(
+                    selected: payStatus,
+                    options: const [
+                      'pending',
+                      'paid',
+                    ],
+                    labelBuilder: (v) => v == 'pending' ? 'Pending' : 'Paid',
+                    iconBuilder: (v) => v == 'pending'
+                        ? Icons.hourglass_empty_rounded
+                        : Icons.check_circle_rounded,
+                    onChanged: (v) => setS(() => payStatus = v),
+                  ),
+
+                  const SizedBox(height: 24),
+                  Row(
+                    children: [
+                      Expanded(child: PremiumButtons.ghost(label: 'Cancel', icon: Icons.close_rounded, onPressed: () => Navigator.pop(ctx))),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: PremiumButtons.primary(
+                          label: 'Update',
+                          icon: Icons.save_rounded,
+                          onPressed: () async {
+                            await widget.firebaseService.updateBookingTrip(trip['id'] as String, {
+                              'customer_name': nameCtrl.text.trim(),
+                              'destination': destCtrl.text.trim(),
+                              'vehicle_id': selVehicle,
+                              'driver_id': selDriver,
+                              'amount': double.tryParse(amtCtrl.text.trim()) ?? 0,
+                              'payment_status': payStatus,
+                              'trip_date': dateCtrl.text.trim(),
+                            });
+                            if (mounted) Navigator.pop(ctx);
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _confirmDeleteOffice(String id) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (c) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(color: AppTheme.surface, borderRadius: BorderRadius.circular(24), boxShadow: AppTheme.elevatedShadows),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: AppTheme.error.withValues(alpha: 0.15), shape: BoxShape.circle), child: Icon(Icons.warning_amber_rounded, color: AppTheme.error, size: 32)),
+              const SizedBox(height: 16),
+              Text('Delete this office?', style: AppTheme.titleLarge.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryNavy)),
+              const SizedBox(height: 8),
+              Text('This action cannot be undone. All office data will be permanently removed.', style: AppTheme.bodyMedium.copyWith(color: AppTheme.textSecondary), textAlign: TextAlign.center),
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  Expanded(child: PremiumButtons.ghost(label: 'Cancel', icon: Icons.close_rounded, onPressed: () => Navigator.pop(c, false))),
+                  const SizedBox(width: 12),
+                  Expanded(child: PremiumButtons.destructive(label: 'Delete', icon: Icons.delete_rounded, onPressed: () => Navigator.pop(c, true))),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirm == true) {
+      await widget.firebaseService.deleteGovtOffice(id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Office deleted', style: AppTheme.bodyMedium.copyWith(color: Colors.white)), backgroundColor: AppTheme.success, behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+        );
+      }
+    }
+  }
+
+  Future<void> _confirmDeleteBooking(String id) async {
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (c) => Dialog(
+        backgroundColor: Colors.transparent,
+        child: Container(
+          padding: const EdgeInsets.all(24),
+          decoration: BoxDecoration(color: AppTheme.surface, borderRadius: BorderRadius.circular(24), boxShadow: AppTheme.elevatedShadows),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(padding: const EdgeInsets.all(16), decoration: BoxDecoration(color: AppTheme.error.withValues(alpha: 0.15), shape: BoxShape.circle), child: Icon(Icons.warning_amber_rounded, color: AppTheme.error, size: 32)),
+              const SizedBox(height: 16),
+              Text('Delete this booking?', style: AppTheme.titleLarge.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryNavy)),
+              const SizedBox(height: 8),
+              Text('This action cannot be undone.', style: AppTheme.bodyMedium.copyWith(color: AppTheme.textSecondary), textAlign: TextAlign.center),
+              const SizedBox(height: 24),
+              Row(
+                children: [
+                  Expanded(child: PremiumButtons.ghost(label: 'Cancel', icon: Icons.close_rounded, onPressed: () => Navigator.pop(c, false))),
+                  const SizedBox(width: 12),
+                  Expanded(child: PremiumButtons.destructive(label: 'Delete', icon: Icons.delete_rounded, onPressed: () => Navigator.pop(c, true))),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirm == true) {
+      await widget.firebaseService.deleteBookingTrip(id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Booking deleted', style: AppTheme.bodyMedium.copyWith(color: Colors.white)), backgroundColor: AppTheme.success, behavior: SnackBarBehavior.floating, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
+        );
+      }
+    }
+  }
+
+  Future<String?> _showPicker(BuildContext context, String title, List<String> options) async {
+    return showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (context) => DraggableScrollableSheet(
+        initialChildSize: 0.5,
+        maxChildSize: 0.8,
+        minChildSize: 0.3,
+        expand: false,
+        builder: (context, scrollController) => Container(
+          decoration: BoxDecoration(color: AppTheme.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24)), boxShadow: AppTheme.elevatedShadows),
+          child: Column(
+            children: [
+              Container(width: 40, height: 4, margin: const EdgeInsets.only(top: 12), decoration: BoxDecoration(color: AppTheme.glassBorder, borderRadius: BorderRadius.circular(2))),
+              Padding(padding: const EdgeInsets.all(20), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text(title, style: AppTheme.titleLarge.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryNavy)), IconButton(icon: Icon(Icons.close_rounded, color: AppTheme.textMuted), onPressed: () => Navigator.pop(context))])),
+              Expanded(child: ListView.builder(controller: scrollController, padding: const EdgeInsets.symmetric(horizontal: 20), itemCount: options.length, itemBuilder: (context, index) => ListTile(title: Text(options[index], style: AppTheme.bodyMedium), onTap: () => Navigator.pop(context, options[index])))),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -1150,63 +1514,92 @@ class _AddAssignmentRowState extends State<_AddAssignmentRow> {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Align(
-          alignment: Alignment.centerLeft,
-          child: Text(
-            'Add Vehicle:',
-            style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+        const Align(alignment: Alignment.centerLeft, child: Text('Add Vehicle:', style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13))),
+        const SizedBox(height: 8),
+        PremiumTextField(
+          label: 'Select Vehicle',
+          prefixIcon: Icons.directions_car_rounded,
+          readOnly: true,
+          controller: TextEditingController(
+            text: _selVehicle != null
+                ? widget.vehicles.firstWhere((v) => v['id'] == _selVehicle)['car_name'] + ' - ' + widget.vehicles.firstWhere((v) => v['id'] == _selVehicle)['number_plate']
+                : '',
           ),
-        ),
-        const SizedBox(height: 6),
-        DropdownButtonFormField<String>(
-          initialValue: _selVehicle,
-          decoration: const InputDecoration(
-            labelText: 'Select Vehicle',
-            border: OutlineInputBorder(),
-            isDense: true,
-          ),
-          isDense: true,
-          items: widget.vehicles
-              .map(
-                (v) => DropdownMenuItem<String>(
-                  value: v['id'] as String,
-                  child: Text(
-                    '${v['car_name']} ${v['number_plate']}',
-                    style: const TextStyle(fontSize: 12),
+          onTap: () async {
+            final picked = await showModalBottomSheet<String>(
+              context: context,
+              backgroundColor: Colors.transparent,
+              isScrollControlled: true,
+              builder: (context) => DraggableScrollableSheet(
+                initialChildSize: 0.5,
+                maxChildSize: 0.8,
+                minChildSize: 0.3,
+                expand: false,
+                builder: (context, scrollController) => Container(
+                  decoration: BoxDecoration(color: AppTheme.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24)), boxShadow: AppTheme.elevatedShadows),
+                  child: Column(
+                    children: [
+                      Container(width: 40, height: 4, margin: const EdgeInsets.only(top: 12), decoration: BoxDecoration(color: AppTheme.glassBorder, borderRadius: BorderRadius.circular(2))),
+                      Padding(padding: const EdgeInsets.all(20), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Select Vehicle', style: AppTheme.titleLarge.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryNavy)), IconButton(icon: Icon(Icons.close_rounded, color: AppTheme.textMuted), onPressed: () => Navigator.pop(context))])),
+                      Expanded(child: ListView.builder(controller: scrollController, padding: const EdgeInsets.symmetric(horizontal: 20), itemCount: widget.vehicles.length, itemBuilder: (context, index) => ListTile(title: Text('${widget.vehicles[index]['car_name']} - ${widget.vehicles[index]['number_plate']}', style: AppTheme.bodyMedium), onTap: () => Navigator.pop(context, '${widget.vehicles[index]['car_name']} - ${widget.vehicles[index]['number_plate']}')))),
+                    ],
                   ),
                 ),
-              )
-              .toList(),
-          onChanged: (v) => setState(() => _selVehicle = v),
+              ),
+            );
+            if (picked != null) {
+              final match = widget.vehicles.firstWhere((v) => '${v['car_name']} - ${v['number_plate']}' == picked);
+              setState(() => _selVehicle = match['id'] as String);
+            }
+          },
         ),
-        const SizedBox(height: 8),
-        DropdownButtonFormField<String>(
-          initialValue: _selDriver,
-          decoration: const InputDecoration(
-            labelText: 'Select Driver (optional)',
-            border: OutlineInputBorder(),
-            isDense: true,
+        const SizedBox(height: 12),
+        PremiumTextField(
+          label: 'Select Driver (optional)',
+          prefixIcon: Icons.person_outline_rounded,
+          readOnly: true,
+          controller: TextEditingController(
+            text: _selDriver != null
+                ? widget.drivers.firstWhere((d) => d['id'] == _selDriver)['name']
+                : '',
           ),
-          isDense: true,
-          items: widget.drivers
-              .map(
-                (d) => DropdownMenuItem<String>(
-                  value: d['id'] as String,
-                  child: Text(
-                    d['name'] ?? '',
-                    style: const TextStyle(fontSize: 12),
+          onTap: () async {
+            final picked = await showModalBottomSheet<String>(
+              context: context,
+              backgroundColor: Colors.transparent,
+              isScrollControlled: true,
+              builder: (context) => DraggableScrollableSheet(
+                initialChildSize: 0.5,
+                maxChildSize: 0.8,
+                minChildSize: 0.3,
+                expand: false,
+                builder: (context, scrollController) => Container(
+                  decoration: BoxDecoration(color: AppTheme.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24)), boxShadow: AppTheme.elevatedShadows),
+                  child: Column(
+                    children: [
+                      Container(width: 40, height: 4, margin: const EdgeInsets.only(top: 12), decoration: BoxDecoration(color: AppTheme.glassBorder, borderRadius: BorderRadius.circular(2))),
+                      Padding(padding: const EdgeInsets.all(20), child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [Text('Select Driver', style: AppTheme.titleLarge.copyWith(fontWeight: FontWeight.w700, color: AppTheme.primaryNavy)), IconButton(icon: Icon(Icons.close_rounded, color: AppTheme.textMuted), onPressed: () => Navigator.pop(context))])),
+                      Expanded(child: ListView.builder(controller: scrollController, padding: const EdgeInsets.symmetric(horizontal: 20), itemCount: widget.drivers.length, itemBuilder: (context, index) => ListTile(title: Text(widget.drivers[index]['name'].toString(), style: AppTheme.bodyMedium), onTap: () => Navigator.pop(context, widget.drivers[index]['name'].toString())))),
+                    ],
                   ),
                 ),
-              )
-              .toList(),
-          onChanged: (v) => setState(() => _selDriver = v),
+              ),
+            );
+            if (picked != null) {
+              final match = widget.drivers.firstWhere((d) => d['name'] == picked);
+              setState(() => _selDriver = match['id'] as String);
+            }
+          },
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 12),
         SizedBox(
           width: double.infinity,
-          child: ElevatedButton.icon(
+          child: PremiumButtons.primary(
+            label: _adding ? 'Assigning...' : 'Assign',
+            icon: _adding ? Icons.hourglass_empty_rounded : Icons.add_rounded,
+            isFullWidth: true,
             onPressed: _adding
-                ? null
+                ? () {}
                 : () async {
                     if (_selVehicle == null) return;
                     setState(() => _adding = true);
@@ -1217,21 +1610,6 @@ class _AddAssignmentRowState extends State<_AddAssignmentRow> {
                       _selDriver = null;
                     });
                   },
-            icon: _adding
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      color: Colors.white,
-                    ),
-                  )
-                : const Icon(Icons.add, size: 16),
-            label: const Text('Assign'),
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF1A237E),
-              foregroundColor: Colors.white,
-            ),
           ),
         ),
       ],
