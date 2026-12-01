@@ -154,14 +154,14 @@ class AuthService extends ChangeNotifier {
       return 'Firebase service not initialized';
     }
     try {
-      final userCredential = await _firebaseService!.register(email, password, role, {
-        'name': name,
-        'phone': phone,
-        'address': address,
-        'licenseNumber': licenseNumber,
-        'vehicleAssigned': vehicleAssigned,
-        'salary': salary,
-      });
+      final userCredential = await _firebaseService!.register(
+        email: email,
+        password: password,
+        role: role,
+        name: name,
+        phone: phone,
+        address: address,
+      );
 
       if (userCredential?.user != null) {
         _currentUser = AppUser(
