@@ -164,11 +164,11 @@ class _MyAppState extends State<MyApp> with WidgetsBindingObserver {
 
     switch (user.role) {
       case UserRole.director:
-        return const DirectorDashboardScreen();
+        return const DirectorDashboard();
       case UserRole.staff:
-        return const StaffDashboardScreen();
+        return const StaffDashboard();
       case UserRole.driver:
-        return const DriverDashboardScreen();
+        return const DriverDashboard();
     }
   }
 }
